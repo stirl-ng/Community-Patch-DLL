@@ -1947,6 +1947,38 @@ void CvGame::SendDiplomaticMessageToPipe(PlayerTypes ePlayer, DiploUIStateTypes 
 }
 
 //	--------------------------------------------------------------------------------
+// The engine took back the active player's end of turn (sendTurnUnready) because a unit still
+// had moves. Without this event the caller saw its end_turn acknowledged and then nothing (STI-22).
+void CvGame::SendTurnEndCancelledToPipe(const CvUnit* pUnit, const char* szReason)
+{
+#if defined(_WIN32)
+	if (!m_kGameStatePipe.IsRunning())
+		return;
+
+	std::ostringstream payload;
+	payload << "{\"type\":\"turn_end_cancelled\"";
+	payload << ",\"game_id\":" << CvPreGame::mapRandomSeed();
+	payload << ",\"session_id\":" << m_kGameStatePipe.GetSessionId();
+	payload << ",\"player_id\":" << static_cast<int>(getActivePlayer());
+	payload << ",\"turn\":" << getGameTurn();
+	payload << ",\"reason\":\"" << szReason << "\"";
+	if (pUnit)
+	{
+		CvString unitName = pUnit->getName();
+		payload << ",\"unit_id\":" << pUnit->GetID();
+		payload << ",\"unit_name\":\"" << PipeJson::Escape(unitName.c_str()) << "\"";
+		payload << ",\"x\":" << pUnit->getX() << ",\"y\":" << pUnit->getY();
+	}
+	payload << "}";
+
+	m_kGameStatePipe.SendMessage(payload.str());
+#else
+	UNUSED_VARIABLE(pUnit);
+	UNUSED_VARIABLE(szReason);
+#endif
+}
+
+//	--------------------------------------------------------------------------------
 void CvGame::SendTechResearchedToPipe(PlayerTypes ePlayer, TechTypes eTech, bool bPartial)
 {
 #if defined(_WIN32)
@@ -2095,6 +2127,53 @@ static void AppendPromotionReadyUnitsJson(std::ostream& os, PlayerTypes ePlayer)
 }
 
 #if defined(_WIN32)
+//	--------------------------------------------------------------------------------
+// Writes "turn_state":{...}, the engine conditions that decide whether the turn can end.
+// doControl(CONTROL_FORCEENDTURN) does nothing unless they allow it, and the end of turn can be
+// taken back afterwards, so a caller needs them to tell "waiting" from "stuck" (STI-22).
+static void AppendTurnStateJson(std::ostream& os, const CvGame& kGame)
+{
+	os << "\"turn_state\":{";
+	os << "\"turn_complete_sent\":" << (gDLL->HasSentTurnComplete() ? "true" : "false");
+	os << ",\"ai_civs_processed\":" << (gDLL->allAICivsProcessedThisTurn() ? "true" : "false");
+	os << ",\"unit_ai_processed\":" << (kGame.allUnitAIProcessed() ? "true" : "false");
+	os << ",\"force_ending_turn\":" << (kGame.IsForceEndingTurn() ? "true" : "false");
+	os << ",\"ui_can_end_turn\":" << (GC.GetEngineUserInterface()->canEndTurn() ? "true" : "false");
+
+	// Players whose turn is still running, and units that hold up allUnitAIProcessed()
+	os << ",\"active_players\":[";
+	bool bFirstPlayer = true;
+	for (int iPlayer = 0; iPlayer < MAX_PLAYERS; iPlayer++)
+	{
+		const CvPlayer& kPlayer = GET_PLAYER((PlayerTypes)iPlayer);
+		if (!kPlayer.isAlive() || !kPlayer.isTurnActive())
+			continue;
+
+		if (!bFirstPlayer) os << ",";
+		bFirstPlayer = false;
+		os << "{\"player_id\":" << iPlayer;
+		os << ",\"is_human\":" << (kPlayer.isHuman() ? "true" : "false");
+		os << ",\"end_turn\":" << (kPlayer.isEndTurn() ? "true" : "false");
+		os << ",\"auto_moves\":" << (kPlayer.isAutoMoves() ? "true" : "false");
+		os << ",\"units_need_ai_update\":[";
+		bool bFirstUnit = true;
+		int iLoop = 0;
+		for (const CvUnit* pUnit = kPlayer.firstUnit(&iLoop); pUnit; pUnit = kPlayer.nextUnit(&iLoop))
+		{
+			// Same test as CvPlayer::hasUnitsThatNeedAIUpdate()
+			if (pUnit->TurnProcessed() || !pUnit->canMove())
+				continue;
+			if (!((pUnit->IsAutomated() && pUnit->AI_getUnitAIType() != UNITAI_UNKNOWN) || MOD_AI_CONTROL_UNITS))
+				continue;
+			if (!bFirstUnit) os << ",";
+			bFirstUnit = false;
+			os << pUnit->GetID();
+		}
+		os << "]}";
+	}
+	os << "]}";
+}
+
 //	--------------------------------------------------------------------------------
 // Checks the numeric ID fields of a pipe command before any handler uses them. Handlers cast
 // these to enums and index GET_PLAYER / GC.get*Info with them, and an out-of-range ID from the
@@ -3710,7 +3789,8 @@ void CvGame::HandlePipeCommand(const std::string& commandLine)
 			// Check conditions (same order as force_end_turn)
 			if (!gDLL->allAICivsProcessedThisTurn() || !allUnitAIProcessed())
 			{
-				os << "{\"type\":\"error\",\"code\":\"AI_NOT_READY\",\"message\":\"AI players or units still processing\"";
+				os << "{\"type\":\"error\",\"code\":\"AI_NOT_READY\",\"message\":\"AI players or units still processing\",";
+				AppendTurnStateJson(os, *this);
 				if (!requestId.empty())
 				{
 					os << ",\"request_id\":\"" << PipeJson::Escape(requestId) << "\"";
@@ -3776,7 +3856,8 @@ void CvGame::HandlePipeCommand(const std::string& commandLine)
 			// Check conditions that doControl(CONTROL_FORCEENDTURN) requires (same order as end_turn)
 			if (!gDLL->allAICivsProcessedThisTurn() || !allUnitAIProcessed())
 			{
-				os << "{\"type\":\"error\",\"code\":\"AI_NOT_READY\",\"message\":\"AI players or units still processing\"";
+				os << "{\"type\":\"error\",\"code\":\"AI_NOT_READY\",\"message\":\"AI players or units still processing\",";
+				AppendTurnStateJson(os, *this);
 				if (!requestId.empty())
 				{
 					os << ",\"request_id\":\"" << PipeJson::Escape(requestId) << "\"";
@@ -3826,6 +3907,21 @@ void CvGame::HandlePipeCommand(const std::string& commandLine)
 
 			// Execute the control
 			doControl(CONTROL_FORCEENDTURN);
+
+			// doControl sets the force flag in the same step that sends the turn complete; if it is
+			// not set, doControl did nothing (canDoControl refused). Say so instead of acknowledging.
+			if (!IsForceEndingTurn() && !gDLL->HasSentTurnComplete())
+			{
+				os << "{\"type\":\"error\",\"code\":\"FORCE_END_TURN_IGNORED\",\"message\":\"The game did not accept the end of turn\",";
+				AppendTurnStateJson(os, *this);
+				if (!requestId.empty())
+				{
+					os << ",\"request_id\":\"" << PipeJson::Escape(requestId) << "\"";
+				}
+				os << "}";
+				m_kGameStatePipe.SendMessage(os.str());
+				return;
+			}
 
 			os << "{\"type\":\"force_end_turn_ack\",\"turn\":" << getGameTurn() << ",\"player_id\":" << activePlayer;
 			if (!requestId.empty())
@@ -3939,7 +4035,9 @@ void CvGame::HandlePipeCommand(const std::string& commandLine)
 					}
 				}
 			}
-			os << "]}";
+			os << "],";
+			AppendTurnStateJson(os, *this);
+			os << "}";
 			m_kGameStatePipe.SendMessage(os.str());
 			return;
 		}
@@ -13006,7 +13104,8 @@ void CvGame::updateMoves()
 							// Does the unit still have movement points left over?
 							if(player.isHuman(ISHUMAN_AI_UNITS) && CvUnitMission::HasCompletedMoveMission(pLoopUnit) && pLoopUnit->canMove() && !pLoopUnit->IsDoingPartialMove() && !pLoopUnit->IsAutomated())
 							{
-								if(player.isEndTurn())
+								// A forced end of turn ends it even with moves left over (STI-22)
+								if(player.isEndTurn() && !IsForceEndingTurn())
 								{
 									bRepeatAutomoves = true;	// Do another pass.
 									NET_MESSAGE_DEBUG_OSTR_ALWAYS("UpdateMoves() : player " << player.GetID() << " " << player.getName()
@@ -13014,7 +13113,10 @@ void CvGame::updateMoves()
 																									<< pLoopUnit->getName() << " id=" << pLoopUnit->GetID());
 
 									if(player.isLocalPlayer() && gDLL->sendTurnUnready())
+									{
 										player.setEndTurn(false);
+										SendTurnEndCancelledToPipe(pLoopUnit, "UNIT_HAS_MOVES_AFTER_MOVE");
+									}
 								}
 							}
 
@@ -13037,21 +13139,28 @@ void CvGame::updateMoves()
 							{
 								if(pLoopUnit && player.isEndTurn() && pLoopUnit->GetLengthMissionQueue() == 0 && pLoopUnit->GetActivityType() == ACTIVITY_AWAKE && pLoopUnit->canMove() && !pLoopUnit->IsDoingPartialMove() && !pLoopUnit->IsAutomated() && !MOD_AI_CONTROL_UNITS)
 								{
-									if(IsForceEndingTurn())
-									{
-										SetForceEndingTurn(false);
-									}
-									else
+									// A forced end of turn lets every idle unit through. It used to be
+									// cleared here, at the first idle unit, so a second idle unit took the
+									// end of turn back and force_end_turn silently did nothing (STI-22).
+									// It is now cleared once, after this pass.
+									if(!IsForceEndingTurn())
 									{
 										ASSERT(GC.getGame().getActivePlayer() == player.GetID(), "slewis - We should not need to resolve ambiguous end turns for the AI or remotely.");
 										if(player.isLocalPlayer() && gDLL->sendTurnUnready())
+										{
 											player.setEndTurn(false);
+											SendTurnEndCancelledToPipe(pLoopUnit, "UNIT_NEEDS_ORDERS");
+										}
 									}
 								}
 							}
 						}
 					}
 					while(bRepeatAutomoves && iRepeatPassCount--);
+
+					// The forced end of turn has now covered every unit of this player (STI-22)
+					if(IsForceEndingTurn() && player.isEndTurn() && player.GetID() == getActivePlayer())
+						SetForceEndingTurn(false);
 
 					// slewis - I changed this to only be the AI because human players should have the tools to deal with this now
 					if(!player.isHuman(ISHUMAN_AI_UNITS))

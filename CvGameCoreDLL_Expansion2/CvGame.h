@@ -84,6 +84,7 @@ public:
 	void SendRawMessageToPipe(const char* szMessage);
 	void SendDiplomaticMessageToPipe(PlayerTypes ePlayer, DiploUIStateTypes eDiploUIState, const char* szLeaderMessage, LeaderheadAnimationTypes eAction, int iData1, const CvDeal* pDeal = NULL);
 	void SendTechResearchedToPipe(PlayerTypes ePlayer, TechTypes eTech, bool bPartial);
+	void SendTurnEndCancelledToPipe(const CvUnit* pUnit, const char* szReason);
 	GameStatePipe& GetGameStatePipe() { return m_kGameStatePipe; }
 
 	// Goody hut reward choice (BUTTONPOPUP_CHOOSE_GOODY_HUT_REWARD). The UI popup is dismissed in Lua;
