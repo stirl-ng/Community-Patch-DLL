@@ -721,6 +721,7 @@ public:
 	void BuildCannotPerformActionHelpText(CvString* toolTipSink, const char* strTextKey, const char* strExtraKey1 = "", const char* strExtraKey2 = "", int iValue = -666) const;
 
 	bool allUnitAIProcessed() const;
+	bool IsForceEndingTurn() const;
 
 	bool hasTurnTimerExpired(PlayerTypes playerID);
 	void TurnTimerSync(float fCurTurnTime, float fTurnStartTime);
@@ -1039,7 +1040,6 @@ protected:
 
 	void testExtendedGame();
 
-	bool IsForceEndingTurn() const;
 	void SetForceEndingTurn(bool bValue);
 
 	void DoCacheMapScoreMod();
