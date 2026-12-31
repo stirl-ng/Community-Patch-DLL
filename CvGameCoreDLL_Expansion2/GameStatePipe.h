@@ -1,9 +1,10 @@
 #pragma once
 
-// GameStatePipe - Threaded named pipe communication for LLM integration
+// GameStatePipe - Threaded TCP link to the Game Server (protocol v2, docs/protocol-v2.md in llm-civ)
 //
 // Architecture:
-// - Background thread owns pipe connection and reads continuously
+// - The DLL is the client. It connects to 127.0.0.1, port CIV_LLM_PORT (default 8770)
+// - Background thread owns the connection and reads continuously
 // - Commands are queued in a thread-safe queue
 // - Main game thread processes queued commands during update()
 // - Responses are sent directly on the main thread
@@ -90,9 +91,6 @@ public:
 	bool IsConnected() const;
 	bool IsRunning() const;
 
-	// Session tracking - unique ID generated on each pipe connection
-	unsigned int GetSessionId() const { return m_uiSessionId; }
-
 private:
 #if defined(_WIN32)
 	// Thread management
@@ -112,19 +110,23 @@ private:
 	// Notify main thread that commands are waiting
 	void NotifyMainThread();
 
-	// Notify main thread that pipe connected (for initial turn_start)
+	// Notify main thread that the link is up (for hello and the initial turn_start)
 	void NotifyConnected();
 
+	// Send hello, then the initial turn_start, if this connection still needs them (main thread)
+	void Greet(CvGame& game);
+
+	// Write one line to the socket. On failure the link reconnects.
+	bool WriteLine(const std::string& message);
+
 	// State
-	HANDLE m_hPipe;
+	UINT_PTR m_uiSocket;  // SOCKET, without winsock.h in this header
 	HANDLE m_hThread;
 	HANDLE m_hStopEvent;
 	volatile bool m_bRunning;
 	volatile bool m_bConnected;
+	volatile bool m_bSentHello;  // hello must be the first line of each connection
 	volatile bool m_bSentInitialTurnStart;  // Track if initial turn_start was sent
-
-	// Session tracking
-	unsigned int m_uiSessionId;  // Generated on each pipe connection
 
 	// Heartbeat timing (milliseconds since last heartbeat)
 	DWORD m_dwLastHeartbeat;

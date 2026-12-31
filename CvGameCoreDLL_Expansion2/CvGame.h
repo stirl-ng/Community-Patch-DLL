@@ -71,6 +71,8 @@ public:
 
 	// LLM Pipe Integration
 	void HandlePipeCommand(const std::string& command);
+	std::string GetHelloJson() const;
+	void SendGameOverToPipe();
 	void SendTurnStartToPipe();
 	void SendActivePlayerTurnStartToPipe();
 	void SendTurnCompleteToPipe();

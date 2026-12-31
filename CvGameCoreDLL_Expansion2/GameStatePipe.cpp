@@ -1,4 +1,4 @@
-// GameStatePipe.cpp - Threaded named pipe implementation for LLM integration
+// GameStatePipe.cpp - Threaded TCP link to the Game Server
 
 #include "CvGameCoreDLLPCH.h"
 #include "GameStatePipe.h"
@@ -8,6 +8,10 @@
 #include <sstream>
 
 #if defined(_WIN32)
+
+// Winsock 1.1 is enough, and unlike winsock2.h it can come after <windows.h>
+#include <winsock.h>
+#pragma comment(lib, "ws2_32.lib")
 
 // Shell API for log path
 #ifndef CSIDL_PERSONAL
@@ -51,12 +55,15 @@ extern "C" __declspec(dllimport) BOOL __stdcall PostMessageA(HWND hWnd, UINT Msg
 //------------------------------------------------------------------------------
 namespace
 {
-	const char* PIPE_NAME = "\\\\.\\pipe\\civv_llm";
+	const char* SERVER_ADDRESS = "127.0.0.1";
+	const char* PORT_VARIABLE = "CIV_LLM_PORT";
+	const unsigned short DEFAULT_PORT = 8770;
 	const char* LOG_DIR = "\\My Games\\Sid Meier's Civilization 5\\Logs\\LLMCiv";
 	const char* LOG_FILE = "\\game_state_pipe.log";
 	const DWORD PIPE_BUFFER_SIZE = 4096;
 	const DWORD CONNECT_RETRY_MS = 1000;  // Wait between connection attempts
 	const DWORD READ_TIMEOUT_MS = 100;    // Short timeout for responsive shutdown
+	const int SEND_TIMEOUT_MS = 5000;     // A server that stops reading must not freeze the game
 	const DWORD HEARTBEAT_INTERVAL_MS = 5000;  // Send heartbeat every 5 seconds
 }
 
@@ -318,24 +325,27 @@ void CommandQueue::Clear()
 GameStatePipe* GameStatePipe::s_pInstance = NULL;
 
 GameStatePipe::GameStatePipe()
-	: m_hPipe(INVALID_HANDLE_VALUE)
+	: m_uiSocket(INVALID_SOCKET)
 	, m_hThread(NULL)
 	, m_hStopEvent(NULL)
 	, m_bRunning(false)
 	, m_bConnected(false)
+	, m_bSentHello(false)
 	, m_bSentInitialTurnStart(false)
-	, m_uiSessionId(0)
 	, m_dwLastHeartbeat(0)
 	, m_hGameWnd(NULL)
 	, m_pfnOriginalWndProc(0)
 	, m_pGame(NULL)
 {
 	InitializeCriticalSection(&m_writeLock);
+	WSADATA wsaData;
+	WSAStartup(MAKEWORD(1, 1), &wsaData);
 }
 
 GameStatePipe::~GameStatePipe()
 {
 	Shutdown();
+	WSACleanup();
 	DeleteCriticalSection(&m_writeLock);
 }
 
@@ -531,15 +541,12 @@ LRESULT CALLBACK GameStatePipe::SubclassWndProc(HWND hWnd, UINT uMsg, WPARAM wPa
 		return 0;
 	}
 
-	// Handle pipe connected notification - send initial turn_start and game_start info
+	// The link is up: send hello and, once per game load, turn_start and game_start
 	if (uMsg == WM_PIPE_CONNECTED)
 	{
-		if (s_pInstance && s_pInstance->m_pGame && !s_pInstance->m_bSentInitialTurnStart)
+		if (s_pInstance && s_pInstance->m_pGame)
 		{
-			s_pInstance->m_bSentInitialTurnStart = true;
-			s_pInstance->m_pGame->SendTurnStartToPipe();
-			s_pInstance->m_pGame->SendGameStartInfoToPipe();
-			LogMessage("GameStatePipe: Sent initial turn_start and game_start info after connection");
+			s_pInstance->Greet(*s_pInstance->m_pGame);
 		}
 		return 0;
 	}
@@ -558,6 +565,28 @@ void GameStatePipe::NotifyMainThread()
 	if (m_hGameWnd)
 	{
 		PostMessageA(m_hGameWnd, WM_PIPE_COMMAND_READY, 0, 0);
+	}
+}
+
+void GameStatePipe::Greet(CvGame& game)
+{
+	if (!m_bConnected || m_bSentHello)
+	{
+		return;
+	}
+
+	if (!WriteLine(game.GetHelloJson()))
+	{
+		return;
+	}
+	m_bSentHello = true;
+
+	if (!m_bSentInitialTurnStart)
+	{
+		m_bSentInitialTurnStart = true;
+		game.SendTurnStartToPipe();
+		game.SendGameStartInfoToPipe();
+		LogMessage("GameStatePipe: Sent hello, turn_start and game_start info after connection");
 	}
 }
 
@@ -590,8 +619,8 @@ void GameStatePipe::PipeThreadMain()
 		{
 			if (ConnectPipe())
 			{
-				LogMessage("GameStatePipe: Connected to pipe server");
-				// Notify main thread to send initial turn_start
+				LogMessage("GameStatePipe: Connected to Game Server");
+				// Notify main thread to send hello
 				NotifyConnected();
 			}
 			else
@@ -618,106 +647,101 @@ void GameStatePipe::PipeThreadMain()
 
 bool GameStatePipe::ConnectPipe()
 {
-	// Try to connect to the pipe server (orchestrator)
-	HANDLE hPipe = CreateFileA(
-		PIPE_NAME,
-		GENERIC_READ | GENERIC_WRITE,
-		0,
-		NULL,
-		OPEN_EXISTING,
-		FILE_ATTRIBUTE_NORMAL,
-		NULL
-	);
-
-	if (hPipe == INVALID_HANDLE_VALUE)
+	unsigned short port = DEFAULT_PORT;
+	char value[16] = {0};
+	if (GetEnvironmentVariableA(PORT_VARIABLE, value, sizeof(value)) > 0 && atoi(value) > 0)
 	{
-		DWORD error = GetLastError();
+		port = static_cast<unsigned short>(atoi(value));
+	}
+
+	SOCKET s = socket(AF_INET, SOCK_STREAM, IPPROTO_TCP);
+	if (s == INVALID_SOCKET)
+	{
+		LogMessage("GameStatePipe: socket failed, error=%d", WSAGetLastError());
+		return false;
+	}
+
+	sockaddr_in address;
+	ZeroMemory(&address, sizeof(address));
+	address.sin_family = AF_INET;
+	address.sin_port = htons(port);
+	address.sin_addr.s_addr = inet_addr(SERVER_ADDRESS);
+
+	if (connect(s, reinterpret_cast<sockaddr*>(&address), sizeof(address)) != 0)
+	{
+		int error = WSAGetLastError();
+		closesocket(s);
 		// Only log occasionally to avoid spam
 		static DWORD s_lastLogTime = 0;
 		DWORD now = GetTickCount();
 		if (now - s_lastLogTime > 10000)  // Log every 10 seconds
 		{
-			LogMessage("GameStatePipe: Pipe not available (error=%lu), waiting...", error);
+			LogMessage("GameStatePipe: Game Server not available on port %u (error=%d), waiting...", port, error);
 			s_lastLogTime = now;
 		}
 		return false;
 	}
 
-	// Set pipe to message mode
-	DWORD dwMode = PIPE_READMODE_BYTE;
-	SetNamedPipeHandleState(hPipe, &dwMode, NULL, NULL);
+	// Messages are small and each one matters now, so do not wait to fill a packet
+	BOOL bNoDelay = TRUE;
+	setsockopt(s, IPPROTO_TCP, TCP_NODELAY, reinterpret_cast<const char*>(&bNoDelay), sizeof(bNoDelay));
+	int iSendTimeout = SEND_TIMEOUT_MS;
+	setsockopt(s, SOL_SOCKET, SO_SNDTIMEO, reinterpret_cast<const char*>(&iSendTimeout), sizeof(iSendTimeout));
 
-	m_hPipe = hPipe;
+	m_bSentHello = false;
+	m_uiSocket = s;
 	m_bConnected = true;
 
-	// Generate a new session ID for this connection
-	m_uiSessionId = GetTickCount();
-	LogMessage("GameStatePipe: Connected with game_id=%u, session_id=%u", CvPreGame::mapRandomSeed(), m_uiSessionId);
-
+	LogMessage("GameStatePipe: Connected to port %u with game_id=%u", port, CvPreGame::mapRandomSeed());
 	return true;
 }
 
 void GameStatePipe::DisconnectPipe()
 {
-	if (m_hPipe != INVALID_HANDLE_VALUE)
+	// The write lock keeps the main thread from sending on a socket that is being closed
+	EnterCriticalSection(&m_writeLock);
+	if (m_uiSocket != INVALID_SOCKET)
 	{
-		CloseHandle(m_hPipe);
-		m_hPipe = INVALID_HANDLE_VALUE;
+		closesocket(m_uiSocket);
+		m_uiSocket = INVALID_SOCKET;
 		m_bConnected = false;
-		LogMessage("GameStatePipe: Disconnected from pipe");
+		m_bSentHello = false;
+		LogMessage("GameStatePipe: Disconnected from Game Server");
 	}
+	LeaveCriticalSection(&m_writeLock);
 	m_readBuffer.clear();
 }
 
 bool GameStatePipe::ReadFromPipe()
 {
 	char buffer[PIPE_BUFFER_SIZE];
-	DWORD bytesRead = 0;
-	DWORD bytesAvailable = 0;
 
-	// Check if data is available (non-blocking peek)
-	if (!PeekNamedPipe(m_hPipe, NULL, 0, NULL, &bytesAvailable, NULL))
+	// Wait for data with a short timeout, so the thread notices a shutdown
+	fd_set readable;
+	FD_ZERO(&readable);
+	FD_SET(m_uiSocket, &readable);
+	timeval timeout;
+	timeout.tv_sec = 0;
+	timeout.tv_usec = READ_TIMEOUT_MS * 1000;
+	int ready = select(0, &readable, NULL, NULL, &timeout);
+	if (ready == SOCKET_ERROR)
 	{
-		DWORD error = GetLastError();
-		if (error == ERROR_BROKEN_PIPE || error == ERROR_PIPE_NOT_CONNECTED)
-		{
-			LogMessage("GameStatePipe: Pipe disconnected during peek");
-			return false;
-		}
-		LogMessage("GameStatePipe: PeekNamedPipe failed, error=%lu", error);
+		LogMessage("GameStatePipe: select failed, error=%d", WSAGetLastError());
 		return false;
 	}
-
-	if (bytesAvailable == 0)
+	if (ready == 0)
 	{
-		// No data available, wait a bit but check for shutdown
-		if (WaitForSingleObject(m_hStopEvent, READ_TIMEOUT_MS) == WAIT_OBJECT_0)
-		{
-			return false;  // Shutdown requested
-		}
 		return true;  // No data but still connected
 	}
 
-	// Read available data
-	if (!ReadFile(m_hPipe, buffer, sizeof(buffer) - 1, &bytesRead, NULL))
+	int bytesRead = recv(m_uiSocket, buffer, sizeof(buffer), 0);
+	if (bytesRead <= 0)
 	{
-		DWORD error = GetLastError();
-		if (error == ERROR_BROKEN_PIPE || error == ERROR_PIPE_NOT_CONNECTED)
-		{
-			LogMessage("GameStatePipe: Pipe disconnected during read");
-			return false;
-		}
-		LogMessage("GameStatePipe: ReadFile failed, error=%lu", error);
+		LogMessage("GameStatePipe: Game Server closed the link (recv=%d, error=%d)", bytesRead, bytesRead < 0 ? WSAGetLastError() : 0);
 		return false;
 	}
 
-	if (bytesRead == 0)
-	{
-		return true;  // No data read but still connected
-	}
-
 	// Append to buffer and process complete lines
-	buffer[bytesRead] = '\0';
 	m_readBuffer.append(buffer, bytesRead);
 
 	// Process complete lines (newline-delimited JSON)
@@ -749,6 +773,9 @@ bool GameStatePipe::ReadFromPipe()
 //------------------------------------------------------------------------------
 void GameStatePipe::ProcessCommands(CvGame& game)
 {
+	// In case the window message for the new connection did not arrive
+	Greet(game);
+
 	// Process all queued commands
 	std::string command;
 	int processed = 0;
@@ -785,32 +812,40 @@ void GameStatePipe::MaybeSendHeartbeat(CvGame& game)
 
 bool GameStatePipe::SendMessage(const std::string& message)
 {
-	if (!m_bConnected || m_hPipe == INVALID_HANDLE_VALUE)
-	{
-		return false;
-	}
+	// Nothing may go out before hello. The server learns the current state from hello itself.
+	return m_bSentHello && WriteLine(message);
+}
 
-	// Thread-safe write
-	EnterCriticalSection(&m_writeLock);
-
+bool GameStatePipe::WriteLine(const std::string& message)
+{
 	std::string payload = message;
 	if (payload.empty() || payload[payload.size() - 1] != '\n')
 	{
 		payload.push_back('\n');
 	}
 
-	DWORD bytesWritten = 0;
-	BOOL result = WriteFile(m_hPipe, payload.c_str(), static_cast<DWORD>(payload.size()), &bytesWritten, NULL);
+	EnterCriticalSection(&m_writeLock);
 
-	LeaveCriticalSection(&m_writeLock);
-
-	if (!result || bytesWritten != payload.size())
+	bool bSent = (m_uiSocket != INVALID_SOCKET);
+	size_t offset = 0;
+	while (bSent && offset < payload.size())
 	{
-		LogMessage("GameStatePipe: Write failed, error=%lu", GetLastError());
-		return false;
+		int sent = send(m_uiSocket, payload.c_str() + offset, static_cast<int>(payload.size() - offset), 0);
+		if (sent == SOCKET_ERROR)
+		{
+			LogMessage("GameStatePipe: Send failed, error=%d", WSAGetLastError());
+			// Part of the line may be out, so this connection is no use. The link thread reconnects.
+			shutdown(m_uiSocket, 2);
+			bSent = false;
+		}
+		else
+		{
+			offset += sent;
+		}
 	}
 
-	return true;
+	LeaveCriticalSection(&m_writeLock);
+	return bSent;
 }
 
 void GameStatePipe::Log(const char* format, ...)

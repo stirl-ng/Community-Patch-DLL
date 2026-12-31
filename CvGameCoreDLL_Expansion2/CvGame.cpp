@@ -1336,6 +1336,63 @@ void CvGame::SendActivePlayerTurnStartToPipe()
 }
 
 //	--------------------------------------------------------------------------------
+// The first line of each connection to the Game Server. It carries the turn state, because events
+// from before the connection are gone.
+std::string CvGame::GetHelloJson() const
+{
+	PlayerTypes eActivePlayer = getActivePlayer();
+	bool bTurnActive = eActivePlayer != NO_PLAYER && GET_PLAYER(eActivePlayer).isTurnActive() && !gDLL->HasSentTurnComplete();
+
+	std::ostringstream payload;
+	payload << "{\"type\":\"hello\",\"protocol\":2";
+	payload << ",\"game_id\":" << CvPreGame::mapRandomSeed();
+	payload << ",\"player_id\":" << static_cast<int>(eActivePlayer);
+	payload << ",\"turn\":" << getGameTurn();
+	payload << ",\"turn_active\":" << (bTurnActive ? "true" : "false");
+	payload << "}";
+	return payload.str();
+}
+
+//	--------------------------------------------------------------------------------
+// The game has a winner, or the human player is out. Carries the final standings.
+void CvGame::SendGameOverToPipe()
+{
+	if (!m_kGameStatePipe.IsRunning())
+		return;
+
+	std::ostringstream payload;
+	payload << "{\"type\":\"game_over\"";
+	payload << ",\"game_id\":" << CvPreGame::mapRandomSeed();
+	payload << ",\"turn\":" << getGameTurn();
+	payload << ",\"winner_team\":" << static_cast<int>(getWinner());
+	CvVictoryInfo* pkVictoryInfo = getVictory() != NO_VICTORY ? GC.getVictoryInfo(getVictory()) : NULL;
+	if (pkVictoryInfo)
+		payload << ",\"victory_type\":\"" << PipeJson::Escape(pkVictoryInfo->GetType()) << "\"";
+
+	payload << ",\"players\":[";
+	bool bFirst = true;
+	for (int iPlayer = 0; iPlayer < MAX_MAJOR_CIVS; ++iPlayer)
+	{
+		const CvPlayer& kPlayer = GET_PLAYER(static_cast<PlayerTypes>(iPlayer));
+		if (!kPlayer.isEverAlive())
+			continue;
+		if (!bFirst) payload << ",";
+		bFirst = false;
+		payload << "{\"player_id\":" << iPlayer;
+		payload << ",\"team\":" << static_cast<int>(kPlayer.getTeam());
+		payload << ",\"civ\":\"" << PipeJson::Escape(kPlayer.getCivilizationShortDescription()) << "\"";
+		payload << ",\"is_human\":" << (kPlayer.isHuman() ? "true" : "false");
+		payload << ",\"alive\":" << (kPlayer.isAlive() ? "true" : "false");
+		payload << ",\"score\":" << kPlayer.GetScore();
+		payload << ",\"cities\":" << kPlayer.getNumCities() << "}";
+	}
+	payload << "]}";
+
+	m_kGameStatePipe.SendMessage(payload.str());
+	m_kGameStatePipe.Log("Sent game_over for turn %d, winner team %d", getGameTurn(), static_cast<int>(getWinner()));
+}
+
+//	--------------------------------------------------------------------------------
 void CvGame::SendTurnStartToPipe()
 {
 	if (!m_kGameStatePipe.IsRunning())
@@ -1347,7 +1404,6 @@ void CvGame::SendTurnStartToPipe()
 	std::ostringstream payload;
 	payload << "{\"type\":\"turn_start\"";
 	payload << ",\"game_id\":" << CvPreGame::mapRandomSeed();
-	payload << ",\"session_id\":" << m_kGameStatePipe.GetSessionId();
 	payload << ",\"player_id\":" << static_cast<int>(eActivePlayer);
 	payload << ",\"turn\":" << getGameTurn();
 	if (eActivePlayer != NO_PLAYER)
@@ -1443,8 +1499,8 @@ void CvGame::SendTurnStartToPipe()
 	m_kGameStatePipe.SendMessage(payload.str());
 	m_iLastTurnStartTurn = getGameTurn();
 	m_eLastTurnStartPlayer = eActivePlayer;
-	m_kGameStatePipe.Log("Sent turn_start for turn %d, player %d, game_id=%u, session_id=%u",
-		getGameTurn(), static_cast<int>(eActivePlayer), CvPreGame::mapRandomSeed(), m_kGameStatePipe.GetSessionId());
+	m_kGameStatePipe.Log("Sent turn_start for turn %d, player %d, game_id=%u",
+		getGameTurn(), static_cast<int>(eActivePlayer), CvPreGame::mapRandomSeed());
 }
 
 //	--------------------------------------------------------------------------------
@@ -1459,7 +1515,6 @@ void CvGame::SendTurnCompleteToPipe()
 	std::ostringstream payload;
 	payload << "{\"type\":\"turn_complete\"";
 	payload << ",\"game_id\":" << CvPreGame::mapRandomSeed();
-	payload << ",\"session_id\":" << m_kGameStatePipe.GetSessionId();
 	payload << ",\"turn\":" << getGameTurn();
 	payload << ",\"player_id\":" << static_cast<int>(eActivePlayer);
 	if (eActivePlayer != NO_PLAYER)
@@ -1490,7 +1545,6 @@ void CvGame::SendHeartbeatToPipe()
 	std::ostringstream payload;
 	payload << "{\"type\":\"heartbeat\"";
 	payload << ",\"game_id\":" << CvPreGame::mapRandomSeed();
-	payload << ",\"session_id\":" << m_kGameStatePipe.GetSessionId();
 	payload << ",\"player_id\":" << static_cast<int>(eActivePlayer);
 	payload << ",\"turn\":" << getGameTurn();
 	if (eActivePlayer != NO_PLAYER)
@@ -1532,7 +1586,6 @@ void CvGame::SendGameStartInfoToPipe()
 	payload << "{\"type\":\"game_start\"";
 	payload << ",\"popup_type\":\"dawn_of_man\"";
 	payload << ",\"game_id\":" << CvPreGame::mapRandomSeed();
-	payload << ",\"session_id\":" << m_kGameStatePipe.GetSessionId();
 	payload << ",\"player_id\":" << static_cast<int>(eActivePlayer);
 	payload << ",\"turn\":" << getGameTurn();
 
@@ -1619,7 +1672,6 @@ void CvGame::SendNotificationToPipe(PlayerTypes ePlayer, NotificationTypes eNoti
 	std::ostringstream payload;
 	payload << "{\"type\":\"notification\"";
 	payload << ",\"game_id\":" << CvPreGame::mapRandomSeed();
-	payload << ",\"session_id\":" << m_kGameStatePipe.GetSessionId();
 	payload << ",\"player_id\":" << ePlayer;
 	payload << ",\"notification_type\":" << eNotificationType;
 	payload << ",\"lookup_index\":" << iLookupIndex;
@@ -1677,7 +1729,6 @@ void CvGame::SendPopupToPipe(const CvPopupInfo& kPopup)
 	std::ostringstream payload;
 	payload << "{\"type\":\"popup\"";
 	payload << ",\"game_id\":" << CvPreGame::mapRandomSeed();
-	payload << ",\"session_id\":" << m_kGameStatePipe.GetSessionId();
 	payload << ",\"popup_type\":" << static_cast<int>(kPopup.eButtonPopupType);
 	payload << ",\"turn\":" << getGameTurn();
 
@@ -1767,7 +1818,6 @@ void CvGame::SetPendingGoodyHutChoice(PlayerTypes ePlayer, const CvPlot* pPlot, 
 	std::ostringstream payload;
 	payload << "{\"type\":\"popup_choice_needed\",\"popup_type\":\"choose_goody_hut_reward\"";
 	payload << ",\"game_id\":" << CvPreGame::mapRandomSeed();
-	payload << ",\"session_id\":" << m_kGameStatePipe.GetSessionId();
 	payload << ",\"player_id\":" << static_cast<int>(ePlayer);
 	payload << ",\"turn\":" << getGameTurn();
 	payload << ",";
@@ -1835,7 +1885,6 @@ void CvGame::SendDiplomaticMessageToPipe(PlayerTypes ePlayer, DiploUIStateTypes 
 	std::ostringstream payload;
 	payload << "{\"type\":\"diplomatic_message\"";
 	payload << ",\"game_id\":" << CvPreGame::mapRandomSeed();
-	payload << ",\"session_id\":" << m_kGameStatePipe.GetSessionId();
 	payload << ",\"player\":" << static_cast<int>(ePlayer);
 	payload << ",\"diplo_ui_state\":" << static_cast<int>(eDiploUIState);
 	payload << ",\"animation\":" << static_cast<int>(eAction);
@@ -1910,7 +1959,6 @@ void CvGame::SendTechResearchedToPipe(PlayerTypes ePlayer, TechTypes eTech, bool
 	std::ostringstream payload;
 	payload << "{\"type\":\"tech_researched\"";
 	payload << ",\"game_id\":" << CvPreGame::mapRandomSeed();
-	payload << ",\"session_id\":" << m_kGameStatePipe.GetSessionId();
 	payload << ",\"player\":" << static_cast<int>(ePlayer);
 	payload << ",\"tech\":" << static_cast<int>(eTech);
 	payload << ",\"partial\":" << (bPartial ? "true" : "false");
@@ -2134,20 +2182,7 @@ void CvGame::HandlePipeCommand(const std::string& commandLine)
 				int targetX = toArray[0].asInt();
 				int targetY = toArray[1].asInt();
 
-				// Find unit
-				CvUnit* pUnit = NULL;
-				PlayerTypes owner = NO_PLAYER;
-				for (int iPlayer = 0; iPlayer < MAX_PLAYERS; ++iPlayer)
-				{
-					CvPlayer& kPlayer = GET_PLAYER((PlayerTypes)iPlayer);
-					pUnit = kPlayer.getUnit(unitId);
-					if (pUnit != NULL)
-					{
-						owner = (PlayerTypes)iPlayer;
-						break;
-					}
-				}
-
+				CvUnit* pUnit = FindAndValidateUnitForPipe(unitId, os, getActivePlayer());
 				if (pUnit != NULL)
 				{
 					CvPlot* pTargetPlot = GC.getMap().plot(targetX, targetY);
@@ -2163,10 +2198,6 @@ void CvGame::HandlePipeCommand(const std::string& commandLine)
 					{
 						os << ",\"success\":false,\"error\":{\"code\":\"INVALID_PLOT\",\"message\":\"Target plot invalid\"}";
 					}
-				}
-				else
-				{
-					os << ",\"success\":false,\"error\":{\"code\":\"UNIT_NOT_FOUND\",\"message\":\"Unit not found\"}";
 				}
 			}
 			else
@@ -11691,6 +11722,8 @@ void CvGame::setGameState(GameStateTypes eNewValue)
 
 		if (eNewValue == GAMESTATE_OVER || eNewValue == GAMESTATE_EXTENDED)
 		{
+			SendGameOverToPipe();
+
 			if (MOD_ENABLE_ACHIEVEMENTS && !isGameMultiPlayer())
 			{
 				if (GetGameLeagues()->GetNumActiveLeagues() > 0)
