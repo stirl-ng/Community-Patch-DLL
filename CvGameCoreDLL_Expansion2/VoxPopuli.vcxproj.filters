@@ -41,6 +41,7 @@
     <ClCompile Include="CvFractal.cpp" />
     <ClCompile Include="CvGame.cpp" />
     <ClCompile Include="GameStatePipe.cpp" />
+    <ClCompile Include="PipeDecisions.cpp" />
     <ClCompile Include="CvGameCoreDLL.cpp" />
     <ClCompile Include="CvGameCoreEnumSerialization.cpp" />
     <ClCompile Include="CvGameCoreStructs.cpp" />
@@ -358,6 +359,7 @@
     <ClInclude Include="CvFractal.h" />
     <ClInclude Include="CvGame.h" />
     <ClInclude Include="GameStatePipe.h" />
+    <ClInclude Include="PipeDecisions.h" />
     <ClInclude Include="CvGameCoreDLL.h" />
     <ClInclude Include="CvGameCoreDLLPCH.h" />
     <ClInclude Include="CvGameCoreEnums.h" />

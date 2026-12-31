@@ -29,6 +29,7 @@
 #include "CvMinorCivAI.h"
 #include "CvDiplomacyAI.h"
 #include "CvNotifications.h"
+#include "PipeDecisions.h"
 #include "CvAdvisorCounsel.h"
 #include "CvAdvisorRecommender.h"
 #include "CvWorldBuilderMapLoader.h"
@@ -4266,6 +4267,30 @@ void CvGame::HandlePipeCommand(const std::string& commandLine)
 		m_kGameStatePipe.SendMessage(os.str());
 		return;
 	}
+		else if (msgType == "get_decisions")
+		{
+			// The popup decisions that hold up the turn, with their options
+			PlayerTypes ePlayer = getActivePlayer();
+			std::ostringstream os;
+			os << "{\"type\":\"decisions_result\",\"request_id\":\"" << PipeJson::Escape(msg.get("request_id").asString()) << "\"";
+			os << ",\"player_id\":" << static_cast<int>(ePlayer);
+			os << ",\"decisions\":" << PipeDecisions::ListJson(ePlayer) << "}";
+			m_kGameStatePipe.SendMessage(os.str());
+			return;
+		}
+		else if (msgType == "choose_decision")
+		{
+			// Take one of the options that get_decisions lists
+			std::string problem = PipeDecisions::Choose(getActivePlayer(), msg.get("kind").asString(), msg.get("option").asString(), msg.get("votes").asInt(0));
+			std::ostringstream os;
+			os << "{\"type\":\"choose_decision_result\",\"request_id\":\"" << PipeJson::Escape(msg.get("request_id").asString()) << "\"";
+			if (problem.empty())
+				os << ",\"success\":true}";
+			else
+				os << ",\"success\":false,\"error\":{\"code\":\"CANNOT_CHOOSE\",\"message\":\"" << PipeJson::Escape(problem) << "\"}}";
+			m_kGameStatePipe.SendMessage(os.str());
+			return;
+		}
 		else if (msgType == "select_pantheon")
 		{
 			// Select a pantheon belief
