@@ -482,3 +482,52 @@ std::string PipeDecisions::Choose(PlayerTypes ePlayer, const std::string& kind, 
 	}
 	return "No such decision is open";
 }
+
+std::string PipeDecisions::CheckPicks(PlayerTypes ePlayer, const std::string& kind, const std::vector<std::pair<std::string, int> >& picks)
+{
+	std::vector<Decision> decisions = Open(ePlayer);
+	for (size_t i = 0; i < decisions.size(); i++)
+	{
+		const std::vector<Option>& options = decisions[i].options;
+		if (decisions[i].kind != kind)
+			continue;
+		for (size_t j = 0; j < picks.size(); j++)
+		{
+			bool bListed = false;
+			bool bGroup = false;
+			for (size_t k = 0; k < options.size(); k++)
+			{
+				if (options[k].group != picks[j].first)
+					continue;
+				bGroup = true;
+				bListed = bListed || options[k].id == ToString(picks[j].second);
+			}
+			if (bGroup && !bListed)
+				return ToString(picks[j].second) + " is not an available " + picks[j].first + ". get_decisions lists them.";
+			if (!bGroup && picks[j].second >= 0)
+				return "No " + picks[j].first + " can be chosen now";
+			for (size_t k = 0; k < j; k++)
+			{
+				if (picks[j].second >= 0 && picks[k].second == picks[j].second && picks[k].first != "religion")
+					return "The same belief cannot be taken twice";
+			}
+		}
+		return "";
+	}
+	return "This is not open now. A Great Prophet must first do it in a city (see get_unit_actions).";
+}
+
+CvCity* PipeDecisions::FoundingCity(PlayerTypes ePlayer)
+{
+	CvPlayer& kPlayer = GET_PLAYER(ePlayer);
+	if (!kPlayer.GetNotifications())
+		return NULL;
+	std::vector<CvNotifications::EndTurnBlocker> blockers;
+	kPlayer.GetNotifications()->GetAllEndTurnBlockers(blockers);
+	for (size_t i = 0; i < blockers.size(); i++)
+	{
+		if (blockers[i].eBlockingType == ENDTURN_BLOCKING_FOUND_RELIGION)
+			return kPlayer.getCity(blockers[i].iExtraGameData);
+	}
+	return NULL;
+}

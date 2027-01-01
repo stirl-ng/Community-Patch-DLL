@@ -30,6 +30,7 @@
 #include "CvDiplomacyAI.h"
 #include "CvNotifications.h"
 #include "PipeDecisions.h"
+#include "PipeViews.h"
 #include "CvAdvisorCounsel.h"
 #include "CvAdvisorRecommender.h"
 #include "CvWorldBuilderMapLoader.h"
@@ -4151,7 +4152,14 @@ void CvGame::HandlePipeCommand(const std::string& commandLine)
 			if (eOwner != NO_PLAYER)
 			{
 				os << ",\"owner_id\":" << static_cast<int>(eOwner);
+				os << ",\"owner_name\":\"" << PipeJson::Escape(PipeViews::PlayerName(eOwner)) << "\"";
 			}
+
+			CvFeatureInfo* pFeatureInfo = pPlot->getFeatureType() != NO_FEATURE ? GC.getFeatureInfo(pPlot->getFeatureType()) : NULL;
+			if (pFeatureInfo)
+				os << ",\"feature_name\":\"" << PipeJson::Escape(pFeatureInfo->GetDescription()) << "\"";
+
+			os << ",\"yields\":" << PipeViews::TileYields(pPlot);
 
 			// River
 			if (pPlot->isRiver())
@@ -4430,54 +4438,23 @@ void CvGame::HandlePipeCommand(const std::string& commandLine)
 		}
 		else if (msgType == "select_pantheon")
 		{
-			// Select a pantheon belief
-			std::string requestId = msg.get("request_id").asString();
-			int beliefId = msg.get("belief_id").asInt(-1);
-			int playerId = msg.get("player_id").asInt(-1);
+			// The same as choose_decision with kind "pantheon", which only works while the game asks for it
+			const int iBelief = msg.get("belief_id").asInt(-1);
+			std::ostringstream option;
+			option << iBelief;
+			const std::string problem = PipeDecisions::Choose(getActivePlayer(), "pantheon", option.str(), 0);
 
 			std::ostringstream os;
-			os << "{\"type\":\"select_pantheon_result\"";
-			if (!requestId.empty())
+			os << "{\"type\":\"select_pantheon_result\",\"request_id\":\"" << PipeJson::Escape(msg.get("request_id").asString()) << "\"";
+			if (problem.empty())
 			{
-				os << ",\"request_id\":\"" << PipeJson::Escape(requestId) << "\"";
-			}
-
-			// Use active player if not specified
-			PlayerTypes ePlayer = (playerId >= 0) ? (PlayerTypes)playerId : getActivePlayer();
-
-			if (beliefId < 0)
-			{
-				os << ",\"success\":false,\"error\":{\"code\":\"INVALID_BELIEF\",\"message\":\"Invalid belief_id\"}";
+				CvBeliefEntry* pBeliefEntry = GC.GetGameBeliefs()->GetEntry(iBelief);
+				os << ",\"success\":true,\"player_id\":" << static_cast<int>(getActivePlayer());
+				os << ",\"belief_id\":" << iBelief;
+				os << ",\"belief_name\":\"" << PipeJson::Escape(pBeliefEntry ? pBeliefEntry->getShortDescription() : "Unknown") << "\"}";
 			}
 			else
-			{
-				BeliefTypes eBelief = (BeliefTypes)beliefId;
-				CvPlayer& kPlayer = GET_PLAYER(ePlayer);
-
-				// Check if player can found a pantheon
-				if (!kPlayer.isAlive())
-				{
-					os << ",\"success\":false,\"error\":{\"code\":\"PLAYER_DEAD\",\"message\":\"Player is not alive\"}";
-				}
-				else if (kPlayer.GetReligions()->HasCreatedPantheon())
-				{
-					os << ",\"success\":false,\"error\":{\"code\":\"ALREADY_HAS_PANTHEON\",\"message\":\"Player already has a pantheon\"}";
-				}
-				else
-				{
-					// Found the pantheon
-					GetGameReligions()->FoundPantheon(ePlayer, eBelief);
-
-					CvBeliefEntry* pBeliefEntry = GC.GetGameBeliefs()->GetEntry(eBelief);
-					const char* beliefName = pBeliefEntry ? pBeliefEntry->getShortDescription() : "Unknown";
-
-					os << ",\"success\":true,\"player_id\":" << ePlayer;
-					os << ",\"belief_id\":" << beliefId;
-					os << ",\"belief_name\":\"" << PipeJson::Escape(beliefName) << "\"";
-				}
-			}
-
-			os << "}";
+				os << ",\"success\":false,\"error\":{\"code\":\"CANNOT_CHOOSE\",\"message\":\"" << PipeJson::Escape(problem) << "\"}}";
 			m_kGameStatePipe.SendMessage(os.str());
 			return;
 		}
@@ -4491,9 +4468,6 @@ void CvGame::HandlePipeCommand(const std::string& commandLine)
 			int pantheonBeliefId = msg.get("pantheon_belief_id").asInt((int)NO_BELIEF);
 			int bonusBeliefId = msg.get("bonus_belief_id").asInt((int)NO_BELIEF);
 			std::string customName = msg.get("religion_name").asString();
-			int playerId = msg.get("player_id").asInt(-1);
-			int cityX = msg.get("city_x").asInt(-1);
-			int cityY = msg.get("city_y").asInt(-1);
 
 			std::ostringstream os;
 			os << "{\"type\":\"found_religion_result\"";
@@ -4502,30 +4476,33 @@ void CvGame::HandlePipeCommand(const std::string& commandLine)
 				os << ",\"request_id\":\"" << PipeJson::Escape(requestId) << "\"";
 			}
 
-			PlayerTypes ePlayer = (playerId >= 0) ? (PlayerTypes)playerId : getActivePlayer();
+			PlayerTypes ePlayer = getActivePlayer();
+			std::vector<std::pair<std::string, int> > picks;
+			picks.push_back(std::make_pair(std::string("religion"), religionId));
+			picks.push_back(std::make_pair(std::string("pantheon belief"), pantheonBeliefId));
+			picks.push_back(std::make_pair(std::string("founder belief"), founderBeliefId));
+			picks.push_back(std::make_pair(std::string("follower belief"), followerBeliefId));
+			picks.push_back(std::make_pair(std::string("bonus belief"), bonusBeliefId));
+			const std::string problem = PipeDecisions::CheckPicks(ePlayer, "found_religion", picks);
 
 			if (religionId < 0 || founderBeliefId < 0 || followerBeliefId < 0)
 			{
 				os << ",\"success\":false,\"error\":{\"code\":\"INVALID_PARAMS\",\"message\":\"Missing required parameters: religion_id, founder_belief_id, follower_belief_id\"}";
 			}
+			else if (!problem.empty())
+			{
+				os << ",\"success\":false,\"error\":{\"code\":\"CANNOT_CHOOSE\",\"message\":\"" << PipeJson::Escape(problem) << "\"}";
+			}
+			else if (customName.length() > 60)
+			{
+				os << ",\"success\":false,\"error\":{\"code\":\"INVALID_PARAMS\",\"message\":\"religion_name is longer than 60 characters\"}";
+			}
 			else
 			{
 				CvPlayer& kPlayer = GET_PLAYER(ePlayer);
 
-				// Find the holy city if not provided
-				CvCity* pkCity = NULL;
-				if (cityX >= 0 && cityY >= 0)
-				{
-					CvPlot* pPlot = GC.getMap().plot(cityX, cityY);
-					if (pPlot)
-						pkCity = pPlot->getPlotCity();
-				}
-
-				// If no city provided, use capital
-				if (!pkCity)
-				{
-					pkCity = kPlayer.getCapitalCity();
-				}
+				// The holy city is where the Great Prophet was used
+				CvCity* pkCity = PipeDecisions::FoundingCity(ePlayer);
 
 				if (!kPlayer.isAlive())
 				{
@@ -4576,7 +4553,6 @@ void CvGame::HandlePipeCommand(const std::string& commandLine)
 			std::string requestId = msg.get("request_id").asString();
 			int follower2BeliefId = msg.get("follower2_belief_id").asInt(-1);
 			int enhancerBeliefId = msg.get("enhancer_belief_id").asInt(-1);
-			int playerId = msg.get("player_id").asInt(-1);
 
 			std::ostringstream os;
 			os << "{\"type\":\"enhance_religion_result\"";
@@ -4585,11 +4561,19 @@ void CvGame::HandlePipeCommand(const std::string& commandLine)
 				os << ",\"request_id\":\"" << PipeJson::Escape(requestId) << "\"";
 			}
 
-			PlayerTypes ePlayer = (playerId >= 0) ? (PlayerTypes)playerId : getActivePlayer();
+			PlayerTypes ePlayer = getActivePlayer();
+			std::vector<std::pair<std::string, int> > picks;
+			picks.push_back(std::make_pair(std::string("follower belief"), follower2BeliefId));
+			picks.push_back(std::make_pair(std::string("enhancer belief"), enhancerBeliefId));
+			const std::string problem = PipeDecisions::CheckPicks(ePlayer, "enhance_religion", picks);
 
 			if (follower2BeliefId < 0 || enhancerBeliefId < 0)
 			{
 				os << ",\"success\":false,\"error\":{\"code\":\"INVALID_PARAMS\",\"message\":\"Missing required parameters: follower2_belief_id, enhancer_belief_id\"}";
+			}
+			else if (!problem.empty())
+			{
+				os << ",\"success\":false,\"error\":{\"code\":\"CANNOT_CHOOSE\",\"message\":\"" << PipeJson::Escape(problem) << "\"}";
 			}
 			else
 			{
@@ -5162,6 +5146,27 @@ void CvGame::HandlePipeCommand(const std::string& commandLine)
 
 			os << "}";
 			m_kGameStatePipe.SendMessage(os.str());
+			return;
+		}
+
+		// Views and orders that live in PipeViews.cpp
+		PipeViews::Request view;
+		view.type = msgType;
+		view.action = msg.get("action").asString();
+		view.yield = msg.get("yield").asString();
+		view.iPlayer = msg.get("player_id").asInt(-1);
+		view.iUnit = msg.get("unit_id").asInt(-1);
+		view.iCity = msg.get("city_id").asInt(-1);
+		view.iX = msg.get("x").asInt(-1);
+		view.iY = msg.get("y").asInt(-1);
+		view.iUnitType = msg.get("unit_type").asInt(-1);
+		view.iBuildingType = msg.get("building_type").asInt(-1);
+		view.iConnection = msg.get("connection").asInt(-1);
+		view.iLimit = msg.get("limit").asInt(-1);
+		std::string viewBody;
+		if (PipeViews::Handle(view, viewBody))
+		{
+			m_kGameStatePipe.SendMessage("{\"type\":\"" + msgType + "_result\",\"request_id\":\"" + PipeJson::Escape(msg.get("request_id").asString()) + "\"" + viewBody + "}");
 			return;
 		}
 

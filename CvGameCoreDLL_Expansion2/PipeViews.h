@@ -1,0 +1,38 @@
+#pragma once
+
+// What a person sees on the screens of the game, as JSON, and the orders they can give there
+// that have no command of their own in CvGame::HandlePipeCommand.
+// All of it is for the active player, limited to what that player can see.
+// See "Views and orders" in docs/protocol-v2.md in llm-civ.
+
+#include <string>
+
+namespace PipeViews
+{
+	// The fields of a command. A missing number is -1, a missing text is empty.
+	struct Request
+	{
+		std::string type;
+		std::string action; // what to do, as listed by the matching get_ command
+		std::string yield;  // the currency of a purchase: gold or faith
+		int iPlayer;
+		int iUnit;
+		int iCity;
+		int iX;
+		int iY;
+		int iUnitType;
+		int iBuildingType;
+		int iConnection;
+		int iLimit;
+	};
+
+	// True if this file answers the command. Then body holds the fields of the reply,
+	// each with a comma in front, to go after the type and the request_id.
+	bool Handle(const Request& request, std::string& body);
+
+	// The name of a civilization, if the active player knows it
+	std::string PlayerName(PlayerTypes ePlayer);
+
+	// The yields of a tile as the active player sees them, without the zeroes: {"food":2,"gold":1}
+	std::string TileYields(CvPlot* pPlot);
+}
