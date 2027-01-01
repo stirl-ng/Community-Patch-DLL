@@ -1958,7 +1958,6 @@ void CvGame::SendTurnEndCancelledToPipe(const CvUnit* pUnit, const char* szReaso
 	std::ostringstream payload;
 	payload << "{\"type\":\"turn_end_cancelled\"";
 	payload << ",\"game_id\":" << CvPreGame::mapRandomSeed();
-	payload << ",\"session_id\":" << m_kGameStatePipe.GetSessionId();
 	payload << ",\"player_id\":" << static_cast<int>(getActivePlayer());
 	payload << ",\"turn\":" << getGameTurn();
 	payload << ",\"reason\":\"" << szReason << "\"";
