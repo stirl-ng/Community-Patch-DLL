@@ -1878,6 +1878,59 @@ void CvGame::AppendGoodyHutChoiceJson(std::ostream& os, const PendingGoodyHutCho
 }
 
 //	--------------------------------------------------------------------------------
+#if defined(_WIN32)
+// What a deal item is, in words. Empty for the rare kinds that the numbers have to describe.
+static std::string DealItemText(const CvTradedItem& item)
+{
+	std::ostringstream os;
+	switch (item.m_eItemType)
+	{
+	case TRADE_ITEM_GOLD:
+		os << item.m_iData1 << " gold";
+		break;
+	case TRADE_ITEM_GOLD_PER_TURN:
+		os << item.m_iData1 << " gold per turn for " << item.m_iDuration << " turns";
+		break;
+	case TRADE_ITEM_MAPS:
+		os << "world map";
+		break;
+	case TRADE_ITEM_RESOURCES:
+	{
+		CvResourceInfo* pInfo = GC.getResourceInfo((ResourceTypes)item.m_iData1);
+		os << item.m_iData2 << " " << (pInfo ? pInfo->GetDescription() : "resource") << " for " << item.m_iDuration << " turns";
+		break;
+	}
+	case TRADE_ITEM_OPEN_BORDERS:
+		os << "open borders for " << item.m_iDuration << " turns";
+		break;
+	case TRADE_ITEM_DEFENSIVE_PACT:
+		os << "defensive pact for " << item.m_iDuration << " turns";
+		break;
+	case TRADE_ITEM_RESEARCH_AGREEMENT:
+		os << "research agreement for " << item.m_iDuration << " turns";
+		break;
+	case TRADE_ITEM_PEACE_TREATY:
+		os << "peace treaty for " << item.m_iDuration << " turns";
+		break;
+	case TRADE_ITEM_ALLOW_EMBASSY:
+		os << "embassy";
+		break;
+	case TRADE_ITEM_DECLARATION_OF_FRIENDSHIP:
+		os << "declaration of friendship";
+		break;
+	case TRADE_ITEM_TECHS:
+	{
+		CvTechEntry* pInfo = GC.getTechInfo((TechTypes)item.m_iData1);
+		os << "technology " << (pInfo ? pInfo->GetDescription() : "");
+		break;
+	}
+	default:
+		break;
+	}
+	return os.str();
+}
+#endif
+
 void CvGame::SendDiplomaticMessageToPipe(PlayerTypes ePlayer, DiploUIStateTypes eDiploUIState, const char* szLeaderMessage, LeaderheadAnimationTypes eAction, int iData1, const CvDeal* pDeal)
 {
 #if defined(_WIN32)
@@ -1888,6 +1941,7 @@ void CvGame::SendDiplomaticMessageToPipe(PlayerTypes ePlayer, DiploUIStateTypes 
 	payload << "{\"type\":\"diplomatic_message\"";
 	payload << ",\"game_id\":" << CvPreGame::mapRandomSeed();
 	payload << ",\"player\":" << static_cast<int>(ePlayer);
+	payload << ",\"player_name\":\"" << PipeJson::Escape(PipeViews::PlayerName(ePlayer)) << "\"";
 	payload << ",\"diplo_ui_state\":" << static_cast<int>(eDiploUIState);
 	payload << ",\"animation\":" << static_cast<int>(eAction);
 	payload << ",\"turn\":" << getGameTurn();
@@ -1920,6 +1974,9 @@ void CvGame::SendDiplomaticMessageToPipe(PlayerTypes ePlayer, DiploUIStateTypes 
 
 			payload << "{";
 			payload << "\"item_type\":" << static_cast<int>(item.m_eItemType);
+			const std::string text = DealItemText(item);
+			if (!text.empty())
+				payload << ",\"text\":\"" << PipeJson::Escape(text) << "\"";
 			payload << ",\"from_player\":" << static_cast<int>(item.m_eFromPlayer);
 			payload << ",\"duration\":" << item.m_iDuration;
 			payload << ",\"final_turn\":" << item.m_iFinalTurn;
@@ -4781,11 +4838,17 @@ void CvGame::HandlePipeCommand(const std::string& commandLine)
 			}
 			else
 			{
-				// Get the scratch deal from the UI
+				// The offer that came through the pipe, or the scratch deal of the trade screen when a person watches
 				CvInterfacePtr<ICvDeal1> pUIDeal(GC.GetEngineUserInterface()->GetScratchDeal());
-				CvDeal* pkScratchDeal = GC.UnwrapDealPointer(pUIDeal.get());
+				DiploUIStateTypes eDiploType = NO_DIPLO_UI_STATE;
+				CvDeal* pkScratchDeal = IsUnattendedGame() ? CvDiplomacyRequests::GetPipeOffer(eAIPlayer, eDiploType) : GC.UnwrapDealPointer(pUIDeal.get());
 
-				if (!pkScratchDeal || pkScratchDeal->GetNumItems() == 0)
+				if (pkScratchDeal && bAccept && IsUnattendedGame() && !pkScratchDeal->AreAllTradeItemsValid())
+				{
+					CvDiplomacyRequests::RemovePipeOffer(eAIPlayer);
+					os << ",\"success\":false,\"error\":{\"code\":\"DEAL_EXPIRED\",\"message\":\"This deal is no longer possible\"}";
+				}
+				else if (!pkScratchDeal || pkScratchDeal->GetNumItems() == 0)
 				{
 					os << ",\"success\":false,\"error\":{\"code\":\"NO_DEAL\",\"message\":\"No trade offer found in scratch deal\"}";
 				}
@@ -4822,6 +4885,16 @@ void CvGame::HandlePipeCommand(const std::string& commandLine)
 
 					// Notify the AI that the trade screen is closed
 					GET_PLAYER(eAIPlayer).GetDealAI()->DoTradeScreenClosed(true);
+
+					if (IsUnattendedGame())
+					{
+						CvDiplomacyRequests::RemovePipeOffer(eAIPlayer);
+						// The same as the Refuse button of the trade screen
+						if (!bAccept && eDiploType == DIPLO_UI_STATE_TRADE_AI_MAKES_DEMAND)
+							GET_PLAYER(eAIPlayer).GetDiplomacyAI()->DoFromUIDiploEvent(eHumanPlayer, FROM_UI_DIPLO_EVENT_DEMAND_HUMAN_REFUSAL, 0, 0);
+						else if (!bAccept && eDiploType == DIPLO_UI_STATE_TRADE_AI_MAKES_REQUEST)
+							GET_PLAYER(eAIPlayer).GetDiplomacyAI()->DoFromUIDiploEvent(eHumanPlayer, FROM_UI_DIPLO_EVENT_REQUEST_HUMAN_REFUSAL, 0, 0);
+					}
 				}
 			}
 
