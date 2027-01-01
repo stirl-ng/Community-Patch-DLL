@@ -78,6 +78,10 @@ public:
 	// Called from main thread during game update to process queued commands
 	void ProcessCommands(CvGame& game);
 
+	// Handle `command` again on the next updates, because the game is not ready for it yet. Returns
+	// false once it has waited MAX_DEFER_MS, or if another command waits: then answer it now.
+	bool Defer(const std::string& command);
+
 	// Check if heartbeat should be sent (called from ProcessCommands)
 	void MaybeSendHeartbeat(CvGame& game);
 
@@ -141,6 +145,11 @@ private:
 
 	// Command queue
 	CommandQueue m_commandQueue;
+
+	// The command that waits for the game to get ready (main thread only)
+	std::string m_deferredCommand;
+	DWORD m_dwDeferredSince;
+	bool m_bDeferredAgain;
 
 	// Partial message buffer (for handling messages split across reads)
 	std::string m_readBuffer;

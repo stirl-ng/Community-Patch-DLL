@@ -336,6 +336,8 @@ GameStatePipe::GameStatePipe()
 	, m_hGameWnd(NULL)
 	, m_pfnOriginalWndProc(0)
 	, m_pGame(NULL)
+	, m_dwDeferredSince(0)
+	, m_bDeferredAgain(false)
 {
 	InitializeCriticalSection(&m_writeLock);
 	WSADATA wsaData;
@@ -580,6 +582,7 @@ void GameStatePipe::Greet(CvGame& game)
 		return;
 	}
 	m_bSentHello = true;
+	m_deferredCommand.clear();  // its request belonged to the old connection
 
 	if (!m_bSentInitialTurnStart)
 	{
@@ -776,6 +779,18 @@ void GameStatePipe::ProcessCommands(CvGame& game)
 	// In case the window message for the new connection did not arrive
 	Greet(game);
 
+	// A command that had to wait goes first
+	if (!m_deferredCommand.empty() && m_bConnected)
+	{
+		const std::string deferred = m_deferredCommand;
+		m_bDeferredAgain = false;
+		game.HandlePipeCommand(deferred);
+		if (!m_bDeferredAgain)
+		{
+			m_deferredCommand.clear();
+		}
+	}
+
 	// Process all queued commands
 	std::string command;
 	int processed = 0;
@@ -793,6 +808,23 @@ void GameStatePipe::ProcessCommands(CvGame& game)
 
 	// Check if we should send a heartbeat
 	MaybeSendHeartbeat(game);
+}
+
+bool GameStatePipe::Defer(const std::string& command)
+{
+	const DWORD MAX_DEFER_MS = 5000;
+
+	if (m_deferredCommand.empty())
+	{
+		m_deferredCommand = command;
+		m_dwDeferredSince = GetTickCount();
+	}
+	else if (m_deferredCommand != command || GetTickCount() - m_dwDeferredSince >= MAX_DEFER_MS)
+	{
+		return false;
+	}
+	m_bDeferredAgain = true;
+	return true;
 }
 
 void GameStatePipe::MaybeSendHeartbeat(CvGame& game)
@@ -881,6 +913,7 @@ GameStatePipe::~GameStatePipe() {}
 void GameStatePipe::Initialize(CvGame*) {}
 void GameStatePipe::Shutdown() {}
 void GameStatePipe::ProcessCommands(CvGame&) {}
+bool GameStatePipe::Defer(const std::string&) { return false; }
 bool GameStatePipe::SendMessage(const std::string&) { return false; }
 void GameStatePipe::Log(const char*, ...) {}
 bool GameStatePipe::IsConnected() const { return false; }

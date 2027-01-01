@@ -3792,6 +3792,10 @@ void CvGame::HandlePipeCommand(const std::string& commandLine)
 			// Check conditions (same order as force_end_turn)
 			if (!gDLL->allAICivsProcessedThisTurn() || !allUnitAIProcessed())
 			{
+				// Right after a unit got orders this takes a few updates, so wait instead of refusing
+				if (m_kGameStatePipe.Defer(commandLine))
+					return;
+
 				os << "{\"type\":\"error\",\"code\":\"AI_NOT_READY\",\"message\":\"AI players or units still processing\",";
 				AppendTurnStateJson(os, *this);
 				if (!requestId.empty())
@@ -3859,6 +3863,10 @@ void CvGame::HandlePipeCommand(const std::string& commandLine)
 			// Check conditions that doControl(CONTROL_FORCEENDTURN) requires (same order as end_turn)
 			if (!gDLL->allAICivsProcessedThisTurn() || !allUnitAIProcessed())
 			{
+				// Right after a unit got orders this takes a few updates, so wait instead of refusing
+				if (m_kGameStatePipe.Defer(commandLine))
+					return;
+
 				os << "{\"type\":\"error\",\"code\":\"AI_NOT_READY\",\"message\":\"AI players or units still processing\",";
 				AppendTurnStateJson(os, *this);
 				if (!requestId.empty())
