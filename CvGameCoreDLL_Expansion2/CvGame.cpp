@@ -2229,6 +2229,19 @@ static bool ValidatePipeIds(const JsonValue& msg, const std::string& requestId, 
 #endif
 
 //	--------------------------------------------------------------------------------
+// The engine works out once per update what blocks the end of the turn. A caller that settles a
+// blocker and ends the turn at once would be refused for a blocker that is already gone.
+static void RefreshEndTurnBlockersForPipe(CvGame& kGame)
+{
+	CvPlayer& kPlayer = GET_PLAYER(kGame.getActivePlayer());
+	if (kGame.isGameMultiPlayer() || gDLL->HasSentTurnComplete() || !kPlayer.isTurnActive() || !kPlayer.GetNotifications())
+		return;
+
+	kPlayer.GetNotifications()->Update();
+	kGame.updateTestEndTurn();
+}
+
+//	--------------------------------------------------------------------------------
 void CvGame::HandlePipeCommand(const std::string& commandLine)
 {
 #if defined(_WIN32)
@@ -3709,6 +3722,8 @@ void CvGame::HandlePipeCommand(const std::string& commandLine)
 			PlayerTypes activePlayer = getActivePlayer();
 			CvPlayerAI& kActivePlayer = GET_PLAYER(activePlayer);
 
+			RefreshEndTurnBlockersForPipe(*this);
+
 			// Check if turn has already been ended (same check as force_end_turn)
 			if (gDLL->HasSentTurnComplete())
 			{
@@ -3846,6 +3861,8 @@ void CvGame::HandlePipeCommand(const std::string& commandLine)
 
 			PlayerTypes activePlayer = getActivePlayer();
 			CvPlayerAI& kActivePlayer = GET_PLAYER(activePlayer);
+
+			RefreshEndTurnBlockersForPipe(*this);
 
 			// Check if turn has already been ended (same check as end_turn)
 			if (gDLL->HasSentTurnComplete())
