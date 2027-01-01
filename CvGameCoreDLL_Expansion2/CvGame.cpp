@@ -2241,6 +2241,7 @@ void CvGame::HandlePipeCommand(const std::string& commandLine)
 					CvPlot* pTargetPlot = GC.getMap().plot(targetX, targetY);
 					if (pTargetPlot != NULL)
 					{
+						pUnit->SetAutomateType(NO_AUTOMATE); // or the automation replaces the order
 						pUnit->ClearMissionQueue();
 						pUnit->PushMission(CvTypes::getMISSION_MOVE_TO(), targetX, targetY, 0, false, false, NO_MISSIONAI, pTargetPlot);
 
@@ -3029,6 +3030,8 @@ void CvGame::HandlePipeCommand(const std::string& commandLine)
 				os << ",\"is_combat_unit\":" << (pUnit->IsCombatUnit() ? "true" : "false");
 
 				os << ",\"is_embarked\":" << (pUnit->isEmbarked() ? "true" : "false");
+				if (playerId == getActivePlayer())
+					os << PipeViews::UnitState(pUnit);
 
 				// Activity state
 				ActivityTypes eActivity = pUnit->GetActivityType();
@@ -3293,6 +3296,7 @@ void CvGame::HandlePipeCommand(const std::string& commandLine)
 					os << "{\"id\":" << i;
 					os << ",\"name\":\"" << (pInfo ? PipeJson::Escape(pInfo->GetDescription()) : "Unknown") << "\"";
 					os << ",\"turns\":" << pCity->getProductionTurnsLeft(eUnit, 0);
+					os << PipeViews::UnitFacts(eUnit, pCity);
 					os << "}";
 				}
 			}
@@ -3312,6 +3316,7 @@ void CvGame::HandlePipeCommand(const std::string& commandLine)
 					os << "{\"id\":" << i;
 					os << ",\"name\":\"" << (pInfo ? PipeJson::Escape(pInfo->GetDescription()) : "Unknown") << "\"";
 					os << ",\"turns\":" << pCity->getProductionTurnsLeft(eBuilding, 0);
+					os << PipeViews::BuildingFacts(eBuilding, pCity);
 					os << "}";
 				}
 			}
@@ -3453,12 +3458,13 @@ void CvGame::HandlePipeCommand(const std::string& commandLine)
 			{
 				PolicyBranchTypes eBranch = (PolicyBranchTypes)i;
 				CvPolicyBranchEntry* pBranchInfo = GC.getPolicyBranchInfo(eBranch);
-				if (pBranchInfo && pPlayerPolicies->CanUnlockPolicyBranch(eBranch))
+				if (pBranchInfo && pPlayerPolicies->CanUnlockPolicyBranch(eBranch) && !pPlayerPolicies->IsPolicyBranchUnlocked(eBranch))
 				{
 					if (!first) os << ",";
 					first = false;
 					os << "{\"id\":" << i;
 					os << ",\"name\":\"" << PipeJson::Escape(pBranchInfo->GetDescription()) << "\"";
+					os << PipeViews::Help(pBranchInfo->GetHelp());
 					os << "}";
 				}
 			}
@@ -3498,6 +3504,7 @@ void CvGame::HandlePipeCommand(const std::string& commandLine)
 					if (pPolicyInfo)
 					{
 						os << ",\"branch_id\":" << pPolicyInfo->GetPolicyBranchType();
+						os << PipeViews::Help(pPolicyInfo->GetHelp());
 					}
 					os << "}";
 				}

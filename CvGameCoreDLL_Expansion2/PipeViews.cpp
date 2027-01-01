@@ -1433,6 +1433,97 @@ std::string PipeViews::TileYields(CvPlot* pPlot)
 	return json.Str();
 }
 
+std::string PipeViews::Help(const char* szHelpKey)
+{
+	const std::string help = Localized(szHelpKey);
+	return help.empty() ? "" : ",\"help\":\"" + PipeJson::Escape(help) + "\"";
+}
+
+std::string PipeViews::UnitFacts(UnitTypes eUnit, CvCity* pCity)
+{
+	CvUnitEntry* pInfo = GC.getUnitInfo(eUnit);
+	if (!pInfo)
+		return "";
+	Json json;
+	json.Int("cost", pCity->getProductionNeeded(eUnit));
+	json.Int("progress", pCity->getUnitProduction(eUnit));
+	json.Int("moves", pInfo->GetMoves());
+	if (pInfo->GetCombat() > 0)
+		json.Int("strength", pInfo->GetCombat());
+	if (pInfo->GetRangedCombat() > 0)
+	{
+		json.Int("ranged_strength", pInfo->GetRangedCombat());
+		json.Int("range", pInfo->GetRange());
+	}
+	return Fields(json) + Help(pInfo->GetHelp());
+}
+
+std::string PipeViews::BuildingFacts(BuildingTypes eBuilding, CvCity* pCity)
+{
+	CvBuildingEntry* pInfo = GC.getBuildingInfo(eBuilding);
+	if (!pInfo)
+		return "";
+	Json json;
+	json.Int("cost", pCity->getProductionNeeded(eBuilding));
+	json.Int("progress", pCity->GetCityBuildings()->GetBuildingProduction(eBuilding));
+	json.Int("maintenance", pInfo->GetGoldMaintenance());
+	if (::isWorldWonderClass(pInfo->GetBuildingClassInfo()))
+		json.Bool("is_world_wonder", true);
+	if (pInfo->GetHappiness() + pInfo->GetUnmoddedHappiness() != 0)
+		json.Int("happiness", pInfo->GetHappiness() + pInfo->GetUnmoddedHappiness());
+	if (pInfo->GetSpecialistCount() > 0)
+		json.Int("specialist_slots", pInfo->GetSpecialistCount());
+	json.Key("yields").Open('{');
+	for (int i = 0; i < NUM_YIELDS; i++)
+	{
+		if (pInfo->GetYieldChange(YIELDS[i].eYield) != 0)
+			json.Int(YIELDS[i].szName, pInfo->GetYieldChange(YIELDS[i].eYield));
+	}
+	json.Close('}');
+	json.Key("yield_percent").Open('{');
+	for (int i = 0; i < NUM_YIELDS; i++)
+	{
+		if (pInfo->GetYieldModifier(YIELDS[i].eYield) != 0)
+			json.Int(YIELDS[i].szName, pInfo->GetYieldModifier(YIELDS[i].eYield));
+	}
+	json.Close('}');
+	return Fields(json) + Help(pInfo->GetHelp());
+}
+
+std::string PipeViews::UnitState(CvUnit* pUnit)
+{
+	Json json;
+	json.Int("strength", pUnit->GetBaseCombatStrength());
+	if (pUnit->GetAutomateType() == AUTOMATE_BUILD)
+		json.Text("automated", "build");
+	else if (pUnit->GetAutomateType() == AUTOMATE_EXPLORE)
+		json.Text("automated", "explore");
+	else if (pUnit->GetAutomateType() != NO_AUTOMATE)
+		json.Text("automated", "other");
+	if (pUnit->IsCanAttackRanged())
+	{
+		json.Int("ranged_strength", pUnit->GetBaseRangedCombatStrength());
+		json.Int("range", pUnit->GetRange());
+		json.Key("attack_targets").Open('[');
+		const int iRange = pUnit->GetRange();
+		for (int iDX = -iRange; iDX <= iRange; iDX++)
+		{
+			for (int iDY = -iRange; iDY <= iRange; iDY++)
+			{
+				CvPlot* pPlot = plotXYWithRangeCheck(pUnit->getX(), pUnit->getY(), iDX, iDY, iRange);
+				if (!pPlot || !pPlot->isVisible(pUnit->getTeam()) || !pUnit->canRangeStrikeAt(pPlot->getX(), pPlot->getY()))
+					continue;
+				json.Open('{');
+				json.Int("x", pPlot->getX());
+				json.Int("y", pPlot->getY());
+				json.Close('}');
+			}
+		}
+		json.Close(']');
+	}
+	return Fields(json);
+}
+
 bool PipeViews::Handle(const Request& request, std::string& body)
 {
 	const std::string& msgType = request.type;

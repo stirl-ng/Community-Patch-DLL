@@ -40,4 +40,12 @@ namespace PipeViews
 
 	// The yields of a tile as the active player sees them, without the zeroes: {"food":2,"gold":1}
 	std::string TileYields(CvPlot* pPlot);
+
+	// What the tooltip of an item says. Each returns fields with a comma in front, for a reply that lists the item.
+	std::string UnitFacts(UnitTypes eUnit, CvCity* pCity);
+	std::string BuildingFacts(BuildingTypes eBuilding, CvCity* pCity);
+	std::string Help(const char* szHelpKey);
+
+	// The strength of a unit, whether it acts by itself, and the tiles that it can fire at now
+	std::string UnitState(CvUnit* pUnit);
 }
