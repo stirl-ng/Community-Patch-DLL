@@ -1623,6 +1623,7 @@ void CvGame::SendGameStartInfoToPipe()
 
 	// Unique units and buildings
 	payload << ",\"uniques\":[";
+	std::ostringstream details; // the same items, with what they do
 	bool bFirst = true;
 
 	// Check for unique units (civilization-specific unit overrides)
@@ -1637,6 +1638,10 @@ void CvGame::SendGameStartInfoToPipe()
 			{
 				if (!bFirst) payload << ",";
 				payload << "\"" << PipeJson::Escape(pkUnitEntry->GetDescription()) << "\"";
+				details << (bFirst ? "" : ",") << "{\"name\":\"" << PipeJson::Escape(pkUnitEntry->GetDescription()) << "\"";
+				if (eDefaultUnit != NO_UNIT && GC.getUnitInfo(eDefaultUnit))
+					details << ",\"replaces\":\"" << PipeJson::Escape(GC.getUnitInfo(eDefaultUnit)->GetDescription()) << "\"";
+				details << PipeViews::Help(pkUnitEntry->GetHelp()) << "}";
 				bFirst = false;
 			}
 		}
@@ -1654,12 +1659,22 @@ void CvGame::SendGameStartInfoToPipe()
 			{
 				if (!bFirst) payload << ",";
 				payload << "\"" << PipeJson::Escape(pkBuildingEntry->GetDescription()) << "\"";
+				details << (bFirst ? "" : ",") << "{\"name\":\"" << PipeJson::Escape(pkBuildingEntry->GetDescription()) << "\"";
+				if (eDefaultBuilding != NO_BUILDING && GC.getBuildingInfo(eDefaultBuilding))
+					details << ",\"replaces\":\"" << PipeJson::Escape(GC.getBuildingInfo(eDefaultBuilding)->GetDescription()) << "\"";
+				details << PipeViews::Help(pkBuildingEntry->GetHelp()) << "}";
 				bFirst = false;
 			}
 		}
 	}
 
-	payload << "]}";
+	payload << "],\"unique_details\":[" << details.str() << "]";
+
+	// The settings that a person picks or sees before the game
+	payload << ",\"difficulty\":\"" << PipeJson::Escape(getHandicapInfo().GetDescription()) << "\"";
+	payload << ",\"speed\":\"" << PipeJson::Escape(getGameSpeedInfo().GetDescription()) << "\"";
+	payload << ",\"map_size\":\"" << PipeJson::Escape(GC.getMap().getWorldInfo().GetDescription()) << "\"";
+	payload << "}";
 
 	m_kGameStatePipe.SendMessage(payload.str());
 	m_kGameStatePipe.Log("Sent game_start info for player %d, civ %s", static_cast<int>(eActivePlayer), civType.c_str());
