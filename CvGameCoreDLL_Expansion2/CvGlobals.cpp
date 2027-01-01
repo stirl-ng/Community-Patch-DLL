@@ -2866,7 +2866,7 @@ LONG WINAPI CustomFilter(EXCEPTION_POINTERS* ExceptionInfo)
 			szCrashModule);
 	}
 
-	if (!g_bPreconditionFired)
+	if (!g_bPreconditionFired && !IsUnattendedGame())
 		MessageBoxA(NULL, szMessage, "Game Crash", MB_OK | MB_ICONERROR | MB_SYSTEMMODAL);
 
 	return EXCEPTION_EXECUTE_HANDLER;
