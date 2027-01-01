@@ -2029,7 +2029,8 @@ static CvUnit* FindAndValidateUnitForPipe(int unitId, std::ostringstream& os, Pl
 		}
 	}
 
-	if (pUnit == NULL)
+	// A disbanded or used-up unit stays in the list, marked for delayed death, until the next update.
+	if (pUnit == NULL || pUnit->isDelayedDeath())
 	{
 		os << ",\"success\":false,\"error\":{\"code\":\"UNIT_NOT_FOUND\",\"message\":\"Unit not found\"}";
 		return NULL;
@@ -3019,6 +3020,9 @@ void CvGame::HandlePipeCommand(const std::string& commandLine)
 			int iUnitIndex = 0;
 			for (CvUnit* pUnit = kPlayer.firstUnit(&iUnitIndex); pUnit != NULL; pUnit = kPlayer.nextUnit(&iUnitIndex))
 			{
+				if (pUnit->isDelayedDeath())
+					continue; // already gone for the player; removed on the next update
+
 				if (!first) os << ",";
 				first = false;
 
