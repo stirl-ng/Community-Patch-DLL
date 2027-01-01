@@ -2825,6 +2825,7 @@ void CvGame::HandlePipeCommand(const std::string& commandLine)
 				bool isHuman;
 				long population;
 				int food, production, gold, land, military, approval, literacy;
+				int team, score, cities, citizens;  // for the game log; the Demographics screen does not show them
 			};
 			std::vector<PlayerDemoStats> allStats;
 
@@ -2846,6 +2847,10 @@ void CvGame::HandlePipeCommand(const std::string& commandLine)
 				stats.military = kPlayer.GetMilitaryMight();
 				stats.approval = kPlayer.GetExcessHappiness();
 				stats.literacy = GET_TEAM(kPlayer.getTeam()).GetTeamTechs()->GetNumTechsKnown();
+				stats.team = kPlayer.getTeam();
+				stats.score = kPlayer.GetScore();
+				stats.cities = kPlayer.getNumCities();
+				stats.citizens = kPlayer.getTotalPopulation();
 				allStats.push_back(stats);
 			}
 
@@ -2864,6 +2869,12 @@ void CvGame::HandlePipeCommand(const std::string& commandLine)
 				os << ",\"name\":\"" << PipeJson::Escape(s.name) << "\"";
 				os << ",\"civ\":\"" << PipeJson::Escape(s.civ) << "\"";
 				os << ",\"is_human\":" << (s.isHuman ? "true" : "false");
+				os << ",\"team\":" << s.team;
+				os << ",\"alive\":true";
+				os << ",\"score\":" << s.score;
+				os << ",\"cities\":" << s.cities;
+				os << ",\"citizens\":" << s.citizens;
+				os << ",\"techs\":" << s.literacy;
 				os << ",\"stats\":{";
 				os << "\"population\":" << s.population;
 				os << ",\"food\":" << s.food;
