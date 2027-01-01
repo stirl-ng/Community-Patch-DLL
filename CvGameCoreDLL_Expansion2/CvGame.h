@@ -82,7 +82,6 @@ public:
 	void SendPopupToPipe(const CvPopupInfo& kPopup);
 	void AddPopupWithPipe(const CvPopupInfo& kPopup);
 	void SendRawMessageToPipe(const char* szMessage);
-	void SendDiplomaticMessageToPipe(PlayerTypes ePlayer, DiploUIStateTypes eDiploUIState, const char* szLeaderMessage, LeaderheadAnimationTypes eAction, int iData1, const CvDeal* pDeal = NULL);
 	void SendTechResearchedToPipe(PlayerTypes ePlayer, TechTypes eTech, bool bPartial);
 	void SendTurnEndCancelledToPipe(const CvUnit* pUnit, const char* szReason);
 	GameStatePipe& GetGameStatePipe() { return m_kGameStatePipe; }
@@ -268,6 +267,7 @@ public:
 	bool circumnavigationAvailable() const;
 
 	void DoFromUIDiploEvent(FromUIDiploEventTypes eEvent, PlayerTypes eAIPlayer, int iArg1, int iArg2);
+	void DoUIDiploEventHook(FromUIDiploEventTypes eEvent, PlayerTypes eAIPlayer, int iArg1, int iArg2);
 
 	// Diplomacy Victory
 	void DoInitDiploVictory();

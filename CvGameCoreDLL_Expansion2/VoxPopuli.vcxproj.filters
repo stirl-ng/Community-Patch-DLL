@@ -42,6 +42,7 @@
     <ClCompile Include="CvGame.cpp" />
     <ClCompile Include="GameStatePipe.cpp" />
     <ClCompile Include="PipeDecisions.cpp" />
+    <ClCompile Include="PipeDiplomacy.cpp" />
     <ClCompile Include="PipeViews.cpp" />
     <ClCompile Include="CvGameCoreDLL.cpp" />
     <ClCompile Include="CvGameCoreEnumSerialization.cpp" />
@@ -361,6 +362,7 @@
     <ClInclude Include="CvGame.h" />
     <ClInclude Include="GameStatePipe.h" />
     <ClInclude Include="PipeDecisions.h" />
+    <ClInclude Include="PipeDiplomacy.h" />
     <ClInclude Include="PipeViews.h" />
     <ClInclude Include="CvGameCoreDLL.h" />
     <ClInclude Include="CvGameCoreDLLPCH.h" />

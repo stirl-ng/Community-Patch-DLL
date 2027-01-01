@@ -19,50 +19,17 @@
 
 #include "CvDealClasses.h"
 #include "CvGameCoreUtils.h"
-
-#include <map>
+#include "PipeDiplomacy.h"
 
 // Include this after all other headers.
 #include "LintFree.h"
 
-namespace
-{
-	struct PipeOffer
-	{
-		CvDeal deal;
-		DiploUIStateTypes eDiploType;
-		int iTurn;
-	};
-	std::map<PlayerTypes, PipeOffer> s_pipeOffers;
-}
-
 void CvDiplomacyRequests::ShowLeaderMessage(PlayerTypes eFromPlayer, DiploUIStateTypes eDiploType, const char* pszMessage, LeaderheadAnimationTypes eAnimationType, int iExtraGameData)
 {
 	if (IsUnattendedGame())
-		GC.getGame().SendDiplomaticMessageToPipe(eFromPlayer, eDiploType, pszMessage, eAnimationType, iExtraGameData);
+		PipeDiplomacy::Say(eFromPlayer, eDiploType, pszMessage, eAnimationType, iExtraGameData);
 	else
 		gDLL->GameplayDiplomacyAILeaderMessage(eFromPlayer, eDiploType, pszMessage, eAnimationType, iExtraGameData);
-}
-
-CvDeal* CvDiplomacyRequests::GetPipeOffer(PlayerTypes eFromPlayer, DiploUIStateTypes& eDiploType)
-{
-	std::map<PlayerTypes, PipeOffer>::iterator it = s_pipeOffers.find(eFromPlayer);
-	if (it == s_pipeOffers.end())
-		return NULL;
-	// A lower turn means that another save was loaded
-	const int iAge = GC.getGame().getGameTurn() - it->second.iTurn;
-	if (iAge < 0 || iAge > 1)
-	{
-		s_pipeOffers.erase(it);
-		return NULL;
-	}
-	eDiploType = it->second.eDiploType;
-	return &it->second.deal;
-}
-
-void CvDiplomacyRequests::RemovePipeOffer(PlayerTypes eFromPlayer)
-{
-	s_pipeOffers.erase(eFromPlayer);
 }
 
 ///
@@ -211,6 +178,9 @@ void CvDiplomacyRequests::Update(void)
 //	Called from within CvPlayer at the beginning of the turn
 void CvDiplomacyRequests::BeginTurn(void)
 {
+	if (IsUnattendedGame() && m_ePlayer == GC.getGame().getActivePlayer())
+		PipeDiplomacy::Expire();
+
 	if (m_aRequests.size() > 0)
 	{
 		// JdH: change requests to notifications
@@ -625,13 +595,7 @@ void CvDiplomacyRequests::SendDealRequest(PlayerTypes eFromPlayer, PlayerTypes e
 		{
 			if (IsUnattendedGame())
 			{
-				PipeOffer& kOffer = s_pipeOffers[eFromPlayer];
-				kOffer.deal = *pkDeal;
-				kOffer.deal.SetFromPlayer(eFromPlayer);
-				kOffer.deal.SetToPlayer(eToPlayer);
-				kOffer.eDiploType = eDiploType;
-				kOffer.iTurn = GC.getGame().getGameTurn();
-				GC.getGame().SendDiplomaticMessageToPipe(eFromPlayer, eDiploType, pszMessage, eAnimationType, -1, &kOffer.deal);
+				PipeDiplomacy::Offer(eFromPlayer, *pkDeal, eDiploType, pszMessage, eAnimationType);
 				return;
 			}
 			CvInterfacePtr<ICvDeal1> pDeal = GC.WrapDealPointer(pkDeal);

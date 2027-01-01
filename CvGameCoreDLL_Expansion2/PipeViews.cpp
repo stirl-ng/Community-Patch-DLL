@@ -2,6 +2,7 @@
 
 #include "CvGameCoreDLLPCH.h"
 #include "PipeViews.h"
+#include "PipeDiplomacy.h"
 #include "GameStatePipe.h"
 #include "CvGame.h"
 #include "CvGameCoreUtils.h"
@@ -68,6 +69,8 @@ namespace
 			m_os << "\"" << PipeJson::Escape(value) << "\"";
 			m_bComma = true;
 		}
+		// Finished fields, each with a comma in front. The object must have a field before them.
+		void Fields(const std::string& json) { m_os << json; }
 		void Raw(const char* szKey, const std::string& json)
 		{
 			Key(szKey);
@@ -1098,6 +1101,7 @@ namespace
 			json.Bool("your_borders_open_to_them", kMyTeam.IsAllowsOpenBordersToTeam(kPlayer.getTeam()));
 			json.Bool("defensive_pact", kMyTeam.IsHasDefensivePact(kPlayer.getTeam()));
 			json.Bool("research_agreement", kMyTeam.IsHasResearchAgreement(kPlayer.getTeam()));
+			json.Fields(PipeDiplomacy::Topics(ePlayer));
 			json.Close('}');
 		}
 		json.Close(']');
@@ -1454,6 +1458,12 @@ bool PipeViews::Handle(const Request& request, std::string& body)
 		body = Diplomacy();
 	else if (msgType == "city_state_action")
 		body = CityStateAction(request);
+	else if (msgType == "answer_leader")
+		body = PipeDiplomacy::Answer(request.iQuestion, request.iAnswer);
+	else if (msgType == "talk_to_leader")
+		body = PipeDiplomacy::Talk(static_cast<PlayerTypes>(request.iPlayer), request.topic, static_cast<PlayerTypes>(request.iAboutPlayer));
+	else if (msgType == "test_leader_statement")
+		body = PipeDiplomacy::TestStatement(static_cast<PlayerTypes>(request.iPlayer), request.iStatement, static_cast<PlayerTypes>(request.iAboutPlayer));
 	else if (msgType == "get_resources")
 		body = Resources();
 	else if (msgType == "get_victory_progress")

@@ -15,6 +15,7 @@ namespace PipeViews
 		std::string type;
 		std::string action; // what to do, as listed by the matching get_ command
 		std::string yield;  // the currency of a purchase: gold or faith
+		std::string topic;  // what to bring up with a leader
 		int iPlayer;
 		int iUnit;
 		int iCity;
@@ -24,6 +25,10 @@ namespace PipeViews
 		int iBuildingType;
 		int iConnection;
 		int iLimit;
+		int iAboutPlayer;
+		int iQuestion;
+		int iAnswer;
+		int iStatement;
 	};
 
 	// True if this file answers the command. Then body holds the fields of the reply,

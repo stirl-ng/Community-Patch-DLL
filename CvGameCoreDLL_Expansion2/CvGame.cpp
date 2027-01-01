@@ -30,6 +30,7 @@
 #include "CvDiplomacyAI.h"
 #include "CvNotifications.h"
 #include "PipeDecisions.h"
+#include "PipeDiplomacy.h"
 #include "PipeViews.h"
 #include "CvAdvisorCounsel.h"
 #include "CvAdvisorRecommender.h"
@@ -1878,132 +1879,6 @@ void CvGame::AppendGoodyHutChoiceJson(std::ostream& os, const PendingGoodyHutCho
 }
 
 //	--------------------------------------------------------------------------------
-#if defined(_WIN32)
-// What a deal item is, in words. Empty for the rare kinds that the numbers have to describe.
-static std::string DealItemText(const CvTradedItem& item)
-{
-	std::ostringstream os;
-	switch (item.m_eItemType)
-	{
-	case TRADE_ITEM_GOLD:
-		os << item.m_iData1 << " gold";
-		break;
-	case TRADE_ITEM_GOLD_PER_TURN:
-		os << item.m_iData1 << " gold per turn for " << item.m_iDuration << " turns";
-		break;
-	case TRADE_ITEM_MAPS:
-		os << "world map";
-		break;
-	case TRADE_ITEM_RESOURCES:
-	{
-		CvResourceInfo* pInfo = GC.getResourceInfo((ResourceTypes)item.m_iData1);
-		os << item.m_iData2 << " " << (pInfo ? pInfo->GetDescription() : "resource") << " for " << item.m_iDuration << " turns";
-		break;
-	}
-	case TRADE_ITEM_OPEN_BORDERS:
-		os << "open borders for " << item.m_iDuration << " turns";
-		break;
-	case TRADE_ITEM_DEFENSIVE_PACT:
-		os << "defensive pact for " << item.m_iDuration << " turns";
-		break;
-	case TRADE_ITEM_RESEARCH_AGREEMENT:
-		os << "research agreement for " << item.m_iDuration << " turns";
-		break;
-	case TRADE_ITEM_PEACE_TREATY:
-		os << "peace treaty for " << item.m_iDuration << " turns";
-		break;
-	case TRADE_ITEM_ALLOW_EMBASSY:
-		os << "embassy";
-		break;
-	case TRADE_ITEM_DECLARATION_OF_FRIENDSHIP:
-		os << "declaration of friendship";
-		break;
-	case TRADE_ITEM_TECHS:
-	{
-		CvTechEntry* pInfo = GC.getTechInfo((TechTypes)item.m_iData1);
-		os << "technology " << (pInfo ? pInfo->GetDescription() : "");
-		break;
-	}
-	default:
-		break;
-	}
-	return os.str();
-}
-#endif
-
-void CvGame::SendDiplomaticMessageToPipe(PlayerTypes ePlayer, DiploUIStateTypes eDiploUIState, const char* szLeaderMessage, LeaderheadAnimationTypes eAction, int iData1, const CvDeal* pDeal)
-{
-#if defined(_WIN32)
-	if (!m_kGameStatePipe.IsRunning())
-		return;
-
-	std::ostringstream payload;
-	payload << "{\"type\":\"diplomatic_message\"";
-	payload << ",\"game_id\":" << CvPreGame::mapRandomSeed();
-	payload << ",\"player\":" << static_cast<int>(ePlayer);
-	payload << ",\"player_name\":\"" << PipeJson::Escape(PipeViews::PlayerName(ePlayer)) << "\"";
-	payload << ",\"diplo_ui_state\":" << static_cast<int>(eDiploUIState);
-	payload << ",\"animation\":" << static_cast<int>(eAction);
-	payload << ",\"turn\":" << getGameTurn();
-
-	if (szLeaderMessage && szLeaderMessage[0] != '\0')
-	{
-		payload << ",\"message\":\"" << PipeJson::Escape(szLeaderMessage) << "\"";
-	}
-	if (iData1 != -1)
-	{
-		payload << ",\"data1\":" << iData1;
-	}
-
-	// Serialize deal details if provided
-	if (pDeal != NULL)
-	{
-		payload << ",\"deal\":{";
-		payload << "\"from_player\":" << static_cast<int>(pDeal->m_eFromPlayer);
-		payload << ",\"to_player\":" << static_cast<int>(pDeal->m_eToPlayer);
-		payload << ",\"duration\":" << pDeal->m_iDuration;
-		payload << ",\"items\":[";
-
-		bool bFirstItem = true;
-		for (size_t i = 0; i < pDeal->m_TradedItems.size(); i++)
-		{
-			const CvTradedItem& item = pDeal->m_TradedItems[i];
-			if (!bFirstItem)
-				payload << ",";
-			bFirstItem = false;
-
-			payload << "{";
-			payload << "\"item_type\":" << static_cast<int>(item.m_eItemType);
-			const std::string text = DealItemText(item);
-			if (!text.empty())
-				payload << ",\"text\":\"" << PipeJson::Escape(text) << "\"";
-			payload << ",\"from_player\":" << static_cast<int>(item.m_eFromPlayer);
-			payload << ",\"duration\":" << item.m_iDuration;
-			payload << ",\"final_turn\":" << item.m_iFinalTurn;
-			payload << ",\"data1\":" << item.m_iData1;
-			payload << ",\"data2\":" << item.m_iData2;
-			payload << ",\"data3\":" << item.m_iData3;
-			payload << ",\"flag1\":" << (item.m_bFlag1 ? "true" : "false");
-			payload << "}";
-		}
-
-		payload << "]";
-		payload << "}";
-	}
-
-	payload << "}";
-
-	m_kGameStatePipe.SendMessage(payload.str());
-#else
-	UNUSED_VARIABLE(ePlayer);
-	UNUSED_VARIABLE(eDiploUIState);
-	UNUSED_VARIABLE(szLeaderMessage);
-	UNUSED_VARIABLE(eAction);
-	UNUSED_VARIABLE(iData1);
-	UNUSED_VARIABLE(pDeal);
-#endif
-}
-
 //	--------------------------------------------------------------------------------
 // The engine took back the active player's end of turn (sendTurnUnready) because a unit still
 // had moves. Without this event the caller saw its end_turn acknowledged and then nothing (STI-22).
@@ -2910,7 +2785,7 @@ void CvGame::HandlePipeCommand(const std::string& commandLine)
 				bool isHuman;
 				long population;
 				int food, production, gold, land, military, approval, literacy;
-				int team, score, cities, citizens;  // for the game log; the Demographics screen does not show them
+				int team, score, cities, citizens, science;  // for the game log; the Demographics screen does not show them
 			};
 			std::vector<PlayerDemoStats> allStats;
 
@@ -2936,6 +2811,7 @@ void CvGame::HandlePipeCommand(const std::string& commandLine)
 				stats.score = kPlayer.GetScore();
 				stats.cities = kPlayer.getNumCities();
 				stats.citizens = kPlayer.getTotalPopulation();
+				stats.science = kPlayer.GetScience();
 				allStats.push_back(stats);
 			}
 
@@ -2960,6 +2836,7 @@ void CvGame::HandlePipeCommand(const std::string& commandLine)
 				os << ",\"cities\":" << s.cities;
 				os << ",\"citizens\":" << s.citizens;
 				os << ",\"techs\":" << s.literacy;
+				os << ",\"science_per_turn\":" << s.science;
 				os << ",\"stats\":{";
 				os << "\"population\":" << s.population;
 				os << ",\"food\":" << s.food;
@@ -4841,11 +4718,10 @@ void CvGame::HandlePipeCommand(const std::string& commandLine)
 				// The offer that came through the pipe, or the scratch deal of the trade screen when a person watches
 				CvInterfacePtr<ICvDeal1> pUIDeal(GC.GetEngineUserInterface()->GetScratchDeal());
 				DiploUIStateTypes eDiploType = NO_DIPLO_UI_STATE;
-				CvDeal* pkScratchDeal = IsUnattendedGame() ? CvDiplomacyRequests::GetPipeOffer(eAIPlayer, eDiploType) : GC.UnwrapDealPointer(pUIDeal.get());
+				CvDeal* pkScratchDeal = IsUnattendedGame() ? PipeDiplomacy::GetOffer(eAIPlayer, eDiploType) : GC.UnwrapDealPointer(pUIDeal.get());
 
 				if (pkScratchDeal && bAccept && IsUnattendedGame() && !pkScratchDeal->AreAllTradeItemsValid())
 				{
-					CvDiplomacyRequests::RemovePipeOffer(eAIPlayer);
 					os << ",\"success\":false,\"error\":{\"code\":\"DEAL_EXPIRED\",\"message\":\"This deal is no longer possible\"}";
 				}
 				else if (!pkScratchDeal || pkScratchDeal->GetNumItems() == 0)
@@ -4888,12 +4764,9 @@ void CvGame::HandlePipeCommand(const std::string& commandLine)
 
 					if (IsUnattendedGame())
 					{
-						CvDiplomacyRequests::RemovePipeOffer(eAIPlayer);
-						// The same as the Refuse button of the trade screen
-						if (!bAccept && eDiploType == DIPLO_UI_STATE_TRADE_AI_MAKES_DEMAND)
-							GET_PLAYER(eAIPlayer).GetDiplomacyAI()->DoFromUIDiploEvent(eHumanPlayer, FROM_UI_DIPLO_EVENT_DEMAND_HUMAN_REFUSAL, 0, 0);
-						else if (!bAccept && eDiploType == DIPLO_UI_STATE_TRADE_AI_MAKES_REQUEST)
-							GET_PLAYER(eAIPlayer).GetDiplomacyAI()->DoFromUIDiploEvent(eHumanPlayer, FROM_UI_DIPLO_EVENT_REQUEST_HUMAN_REFUSAL, 0, 0);
+						PipeDiplomacy::RemoveOffer(eAIPlayer);
+						if (!bAccept)
+							PipeDiplomacy::RefuseOffer(eAIPlayer, eDiploType);
 					}
 				}
 			}
@@ -5264,6 +5137,11 @@ void CvGame::HandlePipeCommand(const std::string& commandLine)
 		view.iBuildingType = msg.get("building_type").asInt(-1);
 		view.iConnection = msg.get("connection").asInt(-1);
 		view.iLimit = msg.get("limit").asInt(-1);
+		view.topic = msg.get("topic").asString();
+		view.iAboutPlayer = msg.get("about_player_id").asInt(-1);
+		view.iQuestion = msg.get("question_id").asInt(-1);
+		view.iAnswer = msg.get("answer").asInt(-1);
+		view.iStatement = msg.get("statement").asInt(-1);
 		std::string viewBody;
 		if (PipeViews::Handle(view, viewBody))
 		{
@@ -9829,6 +9707,14 @@ bool CvGame::circumnavigationAvailable() const
 /// Message from UI to gameplay about something that should happen with regards to diplomacy
 void CvGame::DoFromUIDiploEvent(FromUIDiploEventTypes eEvent, PlayerTypes eAIPlayer, int iArg1, int iArg2)
 {
+	DoUIDiploEventHook(eEvent, eAIPlayer, iArg1, iArg2);
+	gDLL->sendFromUIDiploEvent(eAIPlayer, eEvent, iArg1, iArg2);
+}
+
+//	---------------------------------------------------------------------------
+/// Tell mods about it
+void CvGame::DoUIDiploEventHook(FromUIDiploEventTypes eEvent, PlayerTypes eAIPlayer, int iArg1, int iArg2)
+{
 	if (MOD_EVENTS_DIPLO_EVENTS)
 		GAMEEVENTINVOKE_HOOK(GAMEEVENT_UiDiploEvent, eEvent, eAIPlayer, iArg1, iArg2);
 	else
@@ -9846,8 +9732,6 @@ void CvGame::DoFromUIDiploEvent(FromUIDiploEventTypes eEvent, PlayerTypes eAIPla
 			LuaSupport::CallHook(pkScriptSystem, "UiDiploEvent", args.get(), bResult);
 		}
 	}
-
-	gDLL->sendFromUIDiploEvent(eAIPlayer, eEvent, iArg1, iArg2);
 }
 
 

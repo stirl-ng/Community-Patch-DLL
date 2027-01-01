@@ -87,11 +87,6 @@ public:
 	// without a person, where nobody could close the screen and the game would wait for that forever.
 	static void ShowLeaderMessage(PlayerTypes eFromPlayer, DiploUIStateTypes eDiploType, const char* pszMessage, LeaderheadAnimationTypes eAnimationType, int iExtraGameData = -1);
 
-	// The deal that an AI put to the active player through the pipe. It stands until the end of the turn
-	// after the one it was made in. NULL if there is none.
-	static CvDeal* GetPipeOffer(PlayerTypes eFromPlayer, DiploUIStateTypes& eDiploType);
-	static void RemovePipeOffer(PlayerTypes eFromPlayer);
-
 	//---------------------------------------PROTECTED MEMBER VARIABLES---------------------------------
 protected:
 #if defined(MOD_ACTIVE_DIPLOMACY)
