@@ -4263,7 +4263,7 @@ void CvGame::HandlePipeCommand(const std::string& commandLine)
 					os << "{";
 					os << "\"build_type\":" << static_cast<int>(eBuild);
 					os << ",\"build_name\":\"" << PipeJson::Escape(pBuildInfo->GetDescription()) << "\"";
-					os << ",\"turns_required\":" << pPlot->getBuildTime(eBuild, pUnit->getOwner());
+					os << PipeViews::BuildFacts(eBuild, pPlot, pUnit);
 
 					ImprovementTypes eNewImprovement = (ImprovementTypes)pBuildInfo->getImprovement();
 					if (eNewImprovement != NO_IMPROVEMENT)

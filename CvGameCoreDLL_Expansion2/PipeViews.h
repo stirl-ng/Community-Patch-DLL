@@ -46,6 +46,9 @@ namespace PipeViews
 	std::string BuildingFacts(BuildingTypes eBuilding, CvCity* pCity);
 	std::string Help(const char* szHelpKey);
 
+	// How many turns this worker needs for a build, and what it changes about the yields of the tile
+	std::string BuildFacts(BuildTypes eBuild, CvPlot* pPlot, CvUnit* pUnit);
+
 	// The strength of a unit, whether it acts by itself, and the tiles that it can fire at now
 	std::string UnitState(CvUnit* pUnit);
 }

@@ -1490,6 +1490,43 @@ std::string PipeViews::BuildingFacts(BuildingTypes eBuilding, CvCity* pCity)
 	return Fields(json) + Help(pInfo->GetHelp());
 }
 
+std::string PipeViews::BuildFacts(BuildTypes eBuild, CvPlot* pPlot, CvUnit* pUnit)
+{
+	std::ostringstream os;
+	const PlayerTypes eMe = pUnit->getOwner();
+	// The plot counts only the units that stand on it.
+	const int iTurns = pPlot->getBuildTurnsLeft(eBuild, eMe, 0, pUnit->plot() == pPlot ? 0 : pUnit->workRate(true));
+	if (iTurns < INT_MAX)
+		os << ",\"turns\":" << iTurns;
+
+	const CvCity* pCity = pPlot->getEffectiveOwningCity();
+	const CvReligion* pReligion = NULL;
+	const CvBeliefEntry* pPantheon = NULL;
+	if (pCity != NULL)
+	{
+		const ReligionTypes eReligion = pCity->GetCityReligions()->GetReligiousMajority();
+		const BeliefTypes ePantheon = pCity->GetCityReligions()->GetSecondaryReligionPantheonBelief();
+		if (eReligion != NO_RELIGION)
+			pReligion = GC.getGame().GetGameReligions()->GetReligion(eReligion, pCity->getOwner());
+		if (ePantheon != NO_BELIEF)
+			pPantheon = GC.GetGameBeliefs()->GetEntry(ePantheon);
+	}
+	bool bFirst = true;
+	for (int i = 0; i < NUM_YIELDS; i++)
+	{
+		const YieldTypes eYield = YIELDS[i].eYield;
+		const int iChange = pPlot->getYieldWithBuild(eBuild, eYield, false, NUM_ROUTE_TYPES, eMe, pCity, pReligion, pPantheon)
+			- pPlot->calculateYieldFast(eYield, false, pCity, pReligion, pPantheon);
+		if (iChange == 0)
+			continue;
+		os << (bFirst ? ",\"yield_change\":{" : ",") << "\"" << YIELDS[i].szName << "\":" << iChange;
+		bFirst = false;
+	}
+	if (!bFirst)
+		os << "}";
+	return os.str();
+}
+
 std::string PipeViews::UnitState(CvUnit* pUnit)
 {
 	Json json;
