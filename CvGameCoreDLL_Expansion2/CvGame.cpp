@@ -2176,6 +2176,22 @@ static void AppendTurnStateJson(std::ostream& os, const CvGame& kGame)
 }
 
 //	--------------------------------------------------------------------------------
+// CvMap::plot wraps a position that is off the map around to another tile, so a wrong x would send
+// a unit there without an error (STI-10). Non-numbers are left to the handler.
+static bool ValidateCoordinate(const JsonValue& value, const char* szKey, int iCount, const std::string& requestId, std::ostringstream& os)
+{
+	if (!value.isNumber())
+		return true;
+	const int iValue = value.asInt();
+	if (iValue >= 0 && iValue < iCount)
+		return true;
+	os << "{\"type\":\"error\",\"code\":\"INVALID_ARGUMENT\",\"message\":\"" << szKey << " " << iValue;
+	os << " is off the map (valid: 0 to " << (iCount - 1) << ")\",\"field\":\"" << szKey << "\"";
+	os << ",\"request_id\":\"" << PipeJson::Escape(requestId) << "\"}";
+	return false;
+}
+
+//	--------------------------------------------------------------------------------
 // Checks the numeric ID fields of a pipe command before any handler uses them. Handlers cast
 // these to enums and index GET_PLAYER / GC.get*Info with them, and an out-of-range ID from the
 // caller crashed the game (STI-20). -1 stays valid: it means the active player for player IDs
@@ -2225,6 +2241,17 @@ static bool ValidatePipeIds(const JsonValue& msg, const std::string& requestId, 
 		os << ",\"request_id\":\"" << PipeJson::Escape(requestId) << "\"}";
 		return false;
 	}
+
+	const JsonValue& to = msg.get("to");
+	const JsonValue& target = msg.get("target");
+	const int iWidth = GC.getMap().getGridWidth();
+	const int iHeight = GC.getMap().getGridHeight();
+	if (!ValidateCoordinate(msg.get("x"), "x", iWidth, requestId, os) || !ValidateCoordinate(msg.get("y"), "y", iHeight, requestId, os))
+		return false;
+	if (to.isArray() && to.size() >= 2 && (!ValidateCoordinate(to[0], "x", iWidth, requestId, os) || !ValidateCoordinate(to[1], "y", iHeight, requestId, os)))
+		return false;
+	if (target.isArray() && target.size() >= 2 && (!ValidateCoordinate(target[0], "x", iWidth, requestId, os) || !ValidateCoordinate(target[1], "y", iHeight, requestId, os)))
+		return false;
 	return true;
 }
 #endif
@@ -4097,6 +4124,7 @@ void CvGame::HandlePipeCommand(const std::string& commandLine)
 		os << ",\"turn\":" << getGameTurn();
 		os << ",\"map_width\":" << GC.getMap().getGridWidth();
 		os << ",\"map_height\":" << GC.getMap().getGridHeight();
+		os << ",\"map_wraps_x\":" << (GC.getMap().isWrapX() ? "true" : "false");
 		os << ",\"tiles\":[";
 
 		bool first = true;

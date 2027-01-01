@@ -174,6 +174,7 @@ namespace
 	{
 		Json json;
 		json.Int("map_width", GC.getMap().getGridWidth());
+		json.Bool("map_wraps_x", GC.getMap().isWrapX());
 		json.Key("units").Open('[');
 		for (int iPlayer = 0; iPlayer < MAX_PLAYERS; iPlayer++)
 		{
