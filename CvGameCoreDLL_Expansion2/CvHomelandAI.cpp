@@ -256,16 +256,16 @@ bool IsUnfriendlyTerritory(TeamTypes eTeam, const CvPlot* pPlot, const CvUnit* p
 }
 
 // Builds an exploration snapshot for callers outside the explorer selection loop.
-CvPlot* CvHomelandAI::GetBestExploreTarget(const CvUnit* pUnit, int iMaxTurns) const
+CvPlot* CvHomelandAI::GetBestExploreTarget(const CvUnit* pUnit, int iMaxTurns, bool bIgnoreDanger) const
 {
 	if (!pUnit)
 		return NULL;
 
-	return GetBestExploreTarget(pUnit, iMaxTurns, m_pPlayer->GetEconomicAI()->GetExplorationPlots(pUnit));
+	return GetBestExploreTarget(pUnit, iMaxTurns, m_pPlayer->GetEconomicAI()->GetExplorationPlots(pUnit), bIgnoreDanger);
 }
 
 // Scores reachable targets using the current selection attempt's exploration snapshot.
-CvPlot* CvHomelandAI::GetBestExploreTarget(const CvUnit* pUnit, int iMaxTurns, const CvExplorationPlotSet& vExplorePlots) const
+CvPlot* CvHomelandAI::GetBestExploreTarget(const CvUnit* pUnit, int iMaxTurns, const CvExplorationPlotSet& vExplorePlots, bool bIgnoreDanger) const
 {
 	if (!pUnit)
 		return NULL;
@@ -436,7 +436,7 @@ CvPlot* CvHomelandAI::GetBestExploreTarget(const CvUnit* pUnit, int iMaxTurns, c
 		int iTotalScore = iPlotScore - iNearbyPenalty + iMovesLeftBonus - iPathLengthPenalty;
 
 		//careful with plots that are too dangerous
-		if (reachablePlot->iMovesLeft <= GD_INT_GET(MOVE_DENOMINATOR))
+		if (!bIgnoreDanger && reachablePlot->iMovesLeft <= GD_INT_GET(MOVE_DENOMINATOR))
 		{
 			int iAcceptableDanger = pUnit->GetCurrHitPoints() / 2;
 			int iDanger = pUnit->GetDanger(pEvalPlot);
@@ -764,17 +764,18 @@ void CvHomelandAI::PlotExplorerMoves()
 			if (ExecuteExplorerMoves(pUnit))
 				break;
 
-		if (pUnit->canMove())
+		//in games that the launcher started, a unit that is only held up for now (by an enemy, say) waits
+		//for the next turn and keeps exploring. It asks for orders when there is nothing new left to find.
+		if (bPlayerWantsExploring && (pUnit->canMove() || !pUnit->IsAutomated()) && !pUnit->isDelayedDeath() &&
+			!pUnit->isPromotionReady() && PipeViews::HasSomethingToExplore(pUnit))
 		{
-			//in games that the launcher started, a unit that is only held up for now (by an enemy, say) waits
-			//for the next turn and keeps exploring. It asks for orders when there is nothing new left to find.
-			if (bPlayerWantsExploring && !pUnit->isPromotionReady() && PipeViews::HasSomethingToExplore(pUnit))
-			{
-				pUnit->SetAutomateType(AUTOMATE_EXPLORE);
-				UnitProcessed(pUnit->GetID());
-			}
+			pUnit->SetAutomateType(AUTOMATE_EXPLORE);
+			UnitProcessed(pUnit->GetID());
+		}
+		else if (pUnit->canMove())
+		{
 			//must be stuck ...
-			else if (pUnit->IsAutomated())
+			if (pUnit->IsAutomated())
 				pUnit->SetAutomateType(NO_AUTOMATE);
 		}
 		else

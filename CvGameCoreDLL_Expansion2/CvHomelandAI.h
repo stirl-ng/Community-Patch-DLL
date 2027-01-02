@@ -253,7 +253,7 @@ public:
 	bool NeedsUpdate();
 
 	// Public exploration routines
-	CvPlot* GetBestExploreTarget(const CvUnit* pUnit, int iMaxTurns) const;
+	CvPlot* GetBestExploreTarget(const CvUnit* pUnit, int iMaxTurns, bool bIgnoreDanger = false) const;
 	bool ExecuteSpecialExploreMove(CvUnit* pUnit, CvPlot* pTargetPlot);
 	bool FindTestArchaeologistPlotPrimer(CvUnit* pUnit);
 
@@ -328,7 +328,7 @@ private:
 	void ExecuteFirstTurnSettlerMoves();
 	bool ExecuteExplorerMoves(CvUnit* pUnit);
 	// Scores targets against the exploration snapshot for this selection attempt.
-	CvPlot* GetBestExploreTarget(const CvUnit* pUnit, int iMaxTurns, const CvExplorationPlotSet& vExplorePlots) const;
+	CvPlot* GetBestExploreTarget(const CvUnit* pUnit, int iMaxTurns, const CvExplorationPlotSet& vExplorePlots, bool bIgnoreDanger = false) const;
 	bool ExecuteOpportunisticSettlementMoves(CvUnit* pUnit);
 
 	void ExecuteWorkerMoves(bool bAssignOnly = false);

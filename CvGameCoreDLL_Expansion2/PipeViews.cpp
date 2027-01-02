@@ -2,8 +2,7 @@
 
 #include "CvGameCoreDLLPCH.h"
 #include "PipeViews.h"
-#include "CvAStar.h"
-#include "CvEconomicAI.h"
+#include "CvHomelandAI.h"
 #include "PipeDiplomacy.h"
 #include "GameStatePipe.h"
 #include "CvGame.h"
@@ -1756,27 +1755,8 @@ std::string PipeViews::WhyNoHeal(const CvUnit* pUnit)
 	return "This unit cannot heal on this tile";
 }
 
-// Same reach as the last step of CvHomelandAI::ExecuteExplorerMoves. That code also scores tiles that
-// show nothing new, so "has a target" is not enough to know that there is something left to find.
+// Asks the code that moves explorers, so that the two never disagree. Danger is left out: it passes.
 bool PipeViews::HasSomethingToExplore(const CvUnit* pUnit)
 {
-	const TeamTypes eTeam = pUnit->getTeam();
-	const int iSight = std::max(1, std::min(3, pUnit->visibilityRange()));
-	SPathFinderUserData data(pUnit, CvUnit::MOVEFLAG_NO_ENEMY_TERRITORY | CvUnit::MOVEFLAG_MAXIMIZE_EXPLORE, 23);
-	ReachablePlots reachable = GC.GetPathFinder().GetPlotsInReach(pUnit->getX(), pUnit->getY(), data);
-	for (ReachablePlots::iterator it = reachable.begin(); it != reachable.end(); ++it)
-	{
-		const CvPlot* pPlot = GC.getMap().plotByIndexUnchecked(it->iPlotIndex);
-		if (pPlot == pUnit->plot() || !pPlot->isRevealed(eTeam) || !pUnit->canEnterTerritory(pPlot->getTeam(), true))
-			continue;
-		if (EconomicAIHelpers::IsHighValueExploreTarget(pPlot, &GET_PLAYER(pUnit->getOwner()), pUnit))
-			return true;
-		for (int iI = RING0_PLOTS; iI < RING_PLOTS[iSight]; iI++)
-		{
-			const CvPlot* pSeen = iterateRingPlots(pPlot, iI);
-			if (pSeen && !pSeen->isRevealed(eTeam) && pPlot->CanMaybeSeePlot(pSeen, eTeam))
-				return true;
-		}
-	}
-	return false;
+	return GET_PLAYER(pUnit->getOwner()).GetHomelandAI()->GetBestExploreTarget(pUnit, 23, true) != NULL;
 }
