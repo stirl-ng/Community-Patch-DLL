@@ -1678,3 +1678,52 @@ int PipeViews::VisibleEnemies()
 	}
 	return iEnemies;
 }
+
+// The checks follow CvUnit::canRangeStrikeAt, in its order.
+std::string PipeViews::WhyNoRangedAttack(const CvUnit* pUnit, int iX, int iY)
+{
+	const CvPlot* pTarget = GC.getMap().plot(iX, iY);
+	if (!pTarget)
+		return "That tile is not on the map";
+	if (pUnit->GetBaseRangedCombatStrength() <= 0 || pUnit->GetRange() <= 0)
+		return "This unit has no ranged attack";
+	if (pUnit->isEmbarked())
+		return "This unit is embarked and cannot fire";
+	if (pUnit->isOutOfAttacks())
+		return "This unit has no attack left this turn";
+	if (!pUnit->canMove())
+		return "This unit has no moves left this turn";
+	if (!pUnit->isNativeDomain(pUnit->plot()))
+		return "This unit cannot fire from the tile where it stands";
+	if (!pUnit->canEndTurnAtPlot(pUnit->plot()))
+		return "This unit shares its tile with another unit and cannot fire from there";
+
+	std::ostringstream os;
+	const int iDistance = plotDistance(*pUnit->plot(), *pTarget);
+	if (iDistance > pUnit->GetRange())
+	{
+		os << "Out of range: the target is " << iDistance << " tiles away and this unit fires " << pUnit->GetRange();
+		return os.str();
+	}
+	if (!pTarget->isVisible(pUnit->getTeam()))
+		return "You do not see that tile now";
+	if (!pUnit->canEverRangeStrikeAt(iX, iY, pUnit->plot(), false))
+		return "No line of fire from where this unit stands: something is in the way, or it cannot fire at that kind of tile";
+	if (pTarget->isCity())
+		return "You are not at war with the owner of that city";
+	return "There is no enemy on that tile that this unit can hit";
+}
+
+// The checks follow CvUnit::canHeal.
+std::string PipeViews::WhyNoHeal(const CvUnit* pUnit)
+{
+	if (!pUnit->IsHurt())
+		return "This unit is not hurt";
+	if (pUnit->hasMoved() && !pUnit->isAlwaysHeal())
+		return "This unit has already moved or fought this turn. Only a unit that has not can start to heal";
+	if (!pUnit->canEndTurnAtPlot(pUnit->plot()))
+		return "This unit shares its tile with another unit and cannot stay there";
+	if (pUnit->plot()->needsEmbarkation(pUnit) && !pUnit->isCargo())
+		return "This unit is embarked and cannot heal";
+	return "This unit cannot heal on this tile";
+}

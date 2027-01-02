@@ -58,4 +58,8 @@ namespace PipeViews
 
 	// Military units at war with the active player, barbarians included, that it sees now
 	int VisibleEnemies();
+
+	// Why the game refuses an order, in words: what a person sees from the greyed button and the marked tiles
+	std::string WhyNoRangedAttack(const CvUnit* pUnit, int iX, int iY);
+	std::string WhyNoHeal(const CvUnit* pUnit);
 }

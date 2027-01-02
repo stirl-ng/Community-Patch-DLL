@@ -2486,7 +2486,7 @@ void CvGame::HandlePipeCommand(const std::string& commandLine)
 				}
 				else
 				{
-					os << ",\"success\":false,\"error\":{\"code\":\"CANNOT_HEAL\",\"message\":\"Unit cannot heal at this location or has no movement\"}";
+					os << ",\"success\":false,\"error\":{\"code\":\"CANNOT_HEAL\",\"message\":\"" << PipeJson::Escape(PipeViews::WhyNoHeal(pUnit)) << "\"}";
 				}
 			}
 
@@ -2552,7 +2552,7 @@ void CvGame::HandlePipeCommand(const std::string& commandLine)
 					}
 					else
 					{
-						os << ",\"success\":false,\"error\":{\"code\":\"CANNOT_ATTACK\",\"message\":\"Unit cannot range attack that target\"}";
+						os << ",\"success\":false,\"error\":{\"code\":\"CANNOT_ATTACK\",\"message\":\"" << PipeJson::Escape(PipeViews::WhyNoRangedAttack(pUnit, targetX, targetY)) << "\"}";
 					}
 				}
 			}
