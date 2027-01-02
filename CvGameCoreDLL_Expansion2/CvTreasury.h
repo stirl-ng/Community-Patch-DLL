@@ -79,7 +79,7 @@ public:
 	int GetLifetimeGrossGold() const;
 	int CalculateBaseNetGold();
 	int CalculateBaseNetGoldTimes100();
-	int CalculateUnitCost(int iUnits = -1);
+	int CalculateUnitCost(int iUnits = -1, bool bIncludeVassalBonus = true);
 	int CalculateTotalCosts();
 	int GetExpensePerTurnUnitMaintenance() const
 	{
@@ -115,6 +115,7 @@ public:
 	void SetExpensePerTurnFromVassalTaxesTimes100(int iValue);
 
 	int GetContractGoldMaintenance();
+	void RecordGoldChangeForTurn(int iChangeTimes100);
 
 protected:
 	CvPlayer* m_pPlayer;

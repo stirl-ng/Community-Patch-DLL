@@ -12,11 +12,10 @@
 
 #include "CvDatabaseUtility.h"
 
-#define MAX_THEMING_BONUSES 12
-
 struct AccomplishmentBonusInfo
 {
 	int iHappiness;
+	int ExtraSpies;
 	DomainTypes eDomainType;
 	int iDomainXP;
 	UnitCombatTypes eUnitCombatType;
@@ -49,9 +48,9 @@ public:
 	  };
 
 	int GetBonus() const {return m_iBonus;};
-	CvString GetDescription() {return m_strDescription;};
+	CvString GetDescription() const {return m_strDescription;};
 	bool IsSameEra() const {return m_bSameEra;};
-	bool IsUniqueEras() {return m_bUniqueEras || IsConsecutiveEras();};
+	bool IsUniqueEras() const {return m_bUniqueEras || IsConsecutiveEras();};
 	bool IsConsecutiveEras() const {return m_bConsecutiveEras;};
 	bool IsMustBeArt() const {return m_bMustBeArt;};
 	bool IsMustBeArtifact() const {return m_bMustBeArtifact;};
@@ -144,8 +143,12 @@ public:
 	int GetNumPoliciesNeeded() const;
 	int GrantsRandomResourceTerritory() const;
 	bool IsPuppetPurchaseOverride() const;
+	bool IsRequiresPuppet() const;
+	int GetRequiredFranchises() const;
+	int GetRequiredPercentGlobalMonopolies() const;
 	bool IsAllowsPuppetPurchase() const;
 	bool IsNoStarvationNonSpecialist() const;
+	int GetMinimumFood() const;
 	int GetCooldown() const;
 	bool IsTradeRouteInvulnerable() const;
 	int GetTRSpeedBoost() const;
@@ -194,6 +197,7 @@ public:
 	int GetGlobalMilitaryProductionModPerMajorWar() const;
 	int GetFoodKept() const;
 	bool IsAirlift() const;
+	bool IsSealift() const;
 	int GetAirModifier() const;
 	int GetAirModifierGlobal() const;
 	int GetNukeModifier() const;
@@ -208,8 +212,6 @@ public:
 	int GetCapturePlunderModifier() const;
 	int GetPolicyCostModifier() const;
 	int GetDiplomatInfluenceBoost() const;
-	int GetBorderGrowthRateIncrease() const;
-	int GetBorderGrowthRateIncreaseGlobal() const;
 	int GetGlobalPlotCultureCostModifier() const;
 	int GetPlotCultureCostModifier() const;
 	int GetGlobalPlotBuyCostModifier() const;
@@ -463,6 +465,10 @@ public:
 	int GetYieldChangePerGoldenAgeCap(int i) const;
 	int* GetYieldChangePerGoldenAgeCapArray() const;
 
+	int GetYieldModifierFromDistanceToCapitalBase(int i) const;
+	int GetYieldModifierFromDistanceToCapitalFalloff(int i) const;
+	int GetYieldModifierFromDistanceToCapitalLimit(int i) const;
+
 	int GetYieldChangesPerLocalTheme(int i) const;
 
 	int GetYieldFromUnitGiftGlobal(int i) const;
@@ -608,13 +614,14 @@ public:
 	int GetResourceQuantity(int i) const;
 	int GetResourceCultureChange(int i) const;
 	int GetResourceFaithChange(int i) const;
-	int GetProductionTraits(int i) const;
 	int GetPrereqNumOfBuildingClass(int i) const;
 	int GetFlavorValue(int i) const;
 	uint GetLocalResourceAndSize() const;
 	int GetLocalResourceAnd(uint ui) const;
 	uint GetLocalResourceOrSize() const;
 	int GetLocalResourceOr(uint ui) const;
+	uint GetLocalImprovementOrSize() const;
+	int GetLocalImprovementOr(uint ui) const;
 	int GetFeatureOr(int i) const;
 	int GetFeatureAnd(int i) const;
 	uint GetResourceMonopolyAndSize() const;
@@ -644,6 +651,10 @@ public:
 	int GetYieldFromFaithPurchasableBuildingsGlobal(int i) const;
 
 	int GetLuxuryYieldChanges(int i) const;
+	int* GetCityConnectionPlotYieldChangeArray() const;
+	int GetCityConnectionPlotYieldChange(int i) const;
+	int* GetCityConnectionPlotYieldChangeGlobalArray() const;
+	int GetCityConnectionPlotYieldChangeGlobal(int i) const;
 
 	int GetNumFreeUnits(int i) const;
 	int GetInstantYield(int i) const;
@@ -656,39 +667,40 @@ public:
 	int GetInstantReligionPressure() const;
 	int GetDefensePerXWonder() const;
 	int GetResourceYieldChange(int i, int j) const;
-	int* GetResourceYieldChangeArray(int i) const;
+	const int* GetResourceYieldChangeArray(int i) const;
 	int GetFeatureYieldChange(int i, int j) const;
-	int* GetFeatureYieldChangeArray(int i) const;
+	const int* GetFeatureYieldChangeArray(int i) const;
 	int GetResourceYieldChangeGlobal(int iResource, int iYieldType) const;
 	std::map<int, std::map<int, int>> GetTechEnhancedYields() const;
 	const std::map<int, std::vector<AccomplishmentBonusInfo>>& GetBonusFromAccomplishments() const;
-	std::map<int, std::map<int, int>> GetYieldChangesFromAccomplishments() const;
+	const std::map<int, std::map<int, int>>& GetYieldChangesFromAccomplishments() const;
+	const std::map<int, std::map<int, int>>& GetYieldModifiersFromAccomplishments() const;
 	std::map<pair<GreatPersonTypes, EraTypes>, int> GetGreatPersonPointFromConstruction() const;
 	int GetImprovementYieldChange(int i, int j) const;
-	int* GetImprovementYieldChangeArray(int i) const;
+	const int* GetImprovementYieldChangeArray(int i) const;
 
 	int GetImprovementYieldChangeGlobal(int i, int j) const;
-	int* GetImprovementYieldChangeGlobalArray(int i) const;
+	const int* GetImprovementYieldChangeGlobalArray(int i) const;
 	int GetSpecialistYieldChangeLocal(int i, int j) const;
-	int* GetSpecialistYieldChangeLocalArray(int i) const;
+	const int* GetSpecialistYieldChangeLocalArray(int i) const;
 	int GetSpecialistYieldChange(int i, int j) const;
-	int* GetSpecialistYieldChangeArray(int i) const;
+	const int* GetSpecialistYieldChangeArray(int i) const;
 	int GetResourceYieldModifier(int i, int j) const;
-	int* GetResourceYieldModifierArray(int i) const;
+	const int* GetResourceYieldModifierArray(int i) const;
 	int GetTerrainYieldChange(int i, int j) const;
-	int* GetTerrainYieldChangeArray(int i) const;
+	const int* GetTerrainYieldChangeArray(int i) const;
 
 	int GetYieldPerXTerrain(int i, int j) const;
-	int* GetYieldPerXTerrainArray(int i) const;
+	const int* GetYieldPerXTerrainArray(int i) const;
 
 	int GetYieldPerXFeature(int i, int j) const;
-	int* GetYieldPerXFeatureArray(int i) const;
+	const int* GetYieldPerXFeatureArray(int i) const;
 
 	fraction GetYieldPerXImprovementLocal(ImprovementTypes eImprovementType, YieldTypes eYieldType) const;
 	fraction GetYieldPerXImprovementGlobal(ImprovementTypes eImprovementType, YieldTypes eYieldType) const;
 
 	int GetPlotYieldChange(int i, int j) const;
-	int* GetPlotYieldChangeArray(int i) const;
+	const int* GetPlotYieldChangeArray(int i) const;
 
 	int GetBuildingClassYieldChange(int i, int j) const;
 	int GetBuildingClassYieldModifier(int i, int j) const;
@@ -700,12 +712,14 @@ public:
 
 	std::multimap<int, std::pair<int, int>> GetGreatPersonProgressFromConstructionArray() const;
 
-	CvThemingBonusInfo *GetThemingBonusInfo(int i) const;
-	int GetNumThemingBonuses() const { return m_iNumThemingBonuses; }
+	const CvThemingBonusInfo *GetThemingBonusInfo(int i) const;
+	int GetNumThemingBonuses() const { return static_cast<int>(m_vThemingBonusInfo.size()); }
 	const vector<UnitTypes>& GetUnitsUnlocked() const { return m_vUnitTypesUnlocked; }
 	void UpdateUnitTypesUnlocked();
 	bool IsFaithPurchaseOnly() const;
 	int GetBasePressureModGlobal() const;
+
+	int GetLocalFranchiseChance() const;
 
 private:
 	int m_iBuildingClassType;
@@ -728,8 +742,12 @@ private:
 	int m_iResourceType;
 	int m_iGrantsRandomResourceTerritory;
 	bool m_bPuppetPurchaseOverride;
+	bool m_bRequiresPuppet;
+	int m_iRequiredFranchises;
+	int m_iRequiredPercentGlobalMonopolies;
 	bool m_bAllowsPuppetPurchase;
 	bool m_bNoStarvationNonSpecialist;
+	int m_iMinimumFood;
 	int m_iGetCooldown;
 	bool m_bTradeRouteInvulnerable;
 	int m_iTRSpeedBoost;
@@ -778,6 +796,7 @@ private:
 	int m_iGlobalMilitaryProductionModPerMajorWar;
 	int m_iFoodKept;
 	bool m_bAirlift;
+	bool m_bSealift;
 	int m_iAirModifier;
 	int m_iAirModifierGlobal;
 	int m_iNukeModifier;
@@ -986,6 +1005,8 @@ private:
 	int m_iBasePressureModGlobal;
 	int m_iDefensePerXWonder;
 
+	int m_iLocalFranchiseChance;
+
 	CvString m_strArtDefineTag;
 	CvString m_strWonderSplashAudio;
 	CvString m_strThemingBonusHelp;
@@ -998,7 +1019,6 @@ private:
 	int* m_piResourceQuantity;
 	int* m_piResourceCultureChanges;
 	int* m_piResourceFaithChanges;
-	int* m_piProductionTraits;
 	int* m_piSeaPlotYieldChange;
 	int* m_piRiverPlotYieldChange;
 	int* m_piLakePlotYieldChange;
@@ -1020,6 +1040,9 @@ private:
 	int* m_piYieldFromGoldenAgeStart;
 	int* m_piYieldChangePerGoldenAge;
 	int* m_piYieldChangePerGoldenAgeCap;
+	int* m_piYieldModifierFromDistanceToCapitalBase;
+	int* m_piYieldModifierFromDistanceToCapitalFalloff;
+	int* m_piYieldModifierFromDistanceToCapitalLimit;
 	int* m_piGoldenAgeYieldMod;
 	int* m_piYieldChangesPerLocalTheme;
 	int* m_piYieldFromUnitGiftGlobal;
@@ -1084,6 +1107,7 @@ private:
 	int* m_piFlavorValue;
 	std::vector<int> m_viLocalResourceAnds;
 	std::vector<int> m_viLocalResourceOrs;
+	std::vector<int> m_viLocalImprovementOrs;
 	int* m_piLocalFeatureOrs;
 	int* m_piLocalFeatureAnds;
 	std::vector<int> m_viResourceMonopolyAnds;
@@ -1110,32 +1134,35 @@ private:
 	int* m_piYieldFromFaithPurchasableBuildings;
 	int* m_piYieldFromFaithPurchasableBuildingsGlobal;
 	int* m_piLuxuryYieldChanges;
+	int* m_piCityConnectionPlotYieldChanges;
+	int* m_piCityConnectionPlotYieldChangesGlobal;
 	
 	int* m_piNumFreeUnits;
 
-	int** m_ppaiResourceYieldChange;
-	int** m_ppaiFeatureYieldChange;
+	Lazy2DArray m_ppaiResourceYieldChange;
+	Lazy2DArray m_ppaiFeatureYieldChange;
 	std::map<int, std::map<int, int>> m_ppiResourceYieldChangeGlobal;
 	std::map<int, std::map<int, int>> m_miTechEnhancedYields;
 	std::map<int, std::vector<AccomplishmentBonusInfo>> m_miBonusFromAccomplishments;
 	std::map<int, std::map<int, int>> m_miYieldChangesFromAccomplishments;
+	std::map<int, std::map<int, int>> m_miYieldModifiersFromAccomplishments;
 	std::map<pair<GreatPersonTypes, EraTypes>, int> m_miGreatPersonPointFromConstruction;
 	CvDoubleYieldInfo* m_paYieldFromYield;
 	CvDoubleYieldInfo* m_paYieldFromYieldGlobal;
-	int** m_ppaiImprovementYieldChange;
-	int** m_ppaiImprovementYieldChangeGlobal;
-	int** m_ppaiSpecialistYieldChangeLocal;
-	int** m_ppaiSpecialistYieldChange;
-	int** m_ppaiResourceYieldModifier;
-	int** m_ppaiTerrainYieldChange;
-	int** m_ppaiYieldPerXTerrain;
-	int** m_ppaiYieldPerXFeature;
+	Lazy2DArray m_ppaiImprovementYieldChange;
+	Lazy2DArray m_ppaiImprovementYieldChangeGlobal;
+	Lazy2DArray m_ppaiSpecialistYieldChangeLocal;
+	Lazy2DArray m_ppaiSpecialistYieldChange;
+	Lazy2DArray m_ppaiResourceYieldModifier;
+	Lazy2DArray m_ppaiTerrainYieldChange;
+	Lazy2DArray m_ppaiYieldPerXTerrain;
+	Lazy2DArray m_ppaiYieldPerXFeature;
 	std::map<ImprovementTypes, std::map<YieldTypes, fraction>> m_ppYieldPerXImprovementLocal;
 	std::map<ImprovementTypes, std::map<YieldTypes, fraction>> m_ppYieldPerXImprovementGlobal;
-	int** m_ppaiPlotYieldChange;
-	int** m_ppiBuildingClassYieldChanges;
-	int** m_ppiBuildingClassYieldModifiers;
-	int** m_ppiBuildingClassLocalYieldChanges;
+	Lazy2DArray m_ppaiPlotYieldChange;
+	Lazy2DArray m_ppiBuildingClassYieldChanges;
+	Lazy2DArray m_ppiBuildingClassYieldModifiers;
+	Lazy2DArray m_ppiBuildingClassLocalYieldChanges;
 	int* m_paiBuildingClassLocalHappiness;
 	int* m_paiSpecificGreatPersonRateModifier;
 	int* m_paiResourceHappinessChange;
@@ -1144,8 +1171,7 @@ private:
 	
 	std::multimap<int, std::pair<int, int>> m_piiGreatPersonProgressFromConstruction;
 
-	CvThemingBonusInfo* m_paThemingBonusInfo;
-	int m_iNumThemingBonuses;
+	vector<CvThemingBonusInfo> m_vThemingBonusInfo;
 	vector<UnitTypes> m_vUnitTypesUnlocked; //not serialized
 };
 
@@ -1211,7 +1237,6 @@ public:
 	int GetNumBuildingClass(BuildingClassTypes eIndex) const;
 	bool HasBuildingClass(BuildingClassTypes eIndex) const;
 	BuildingTypes GetBuildingTypeFromClass(BuildingClassTypes eIndex) const;
-	void RemoveAllRealBuildingsOfClass(BuildingClassTypes eIndex);
 
 	int GetNumActiveBuilding(BuildingTypes eIndex) const;
 

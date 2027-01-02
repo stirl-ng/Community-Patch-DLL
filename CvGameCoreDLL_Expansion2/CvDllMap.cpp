@@ -11,10 +11,11 @@
 #include "CvDllContext.h"
 #include "CvDllMap.h"
 #include "CvDllPlot.h"
+#include "CvGameCoreUtils.h"
 
 CvDllMap::CvDllMap(CvMap* pMap)
-	: m_pMap(pMap)
-	, m_uiRefCount(1)
+	: m_uiRefCount(1)
+	, m_pMap(pMap)
 {
 }
 //------------------------------------------------------------------------------
@@ -96,6 +97,11 @@ void CvDllMap::UpdateSymbolVisibility()
 //------------------------------------------------------------------------------
 void CvDllMap::UpdateLayout(bool bDebug)
 {
+	if (IsMapLayoutHeld(bDebug))
+	{
+		return;
+	}
+
 	m_pMap->updateLayout(bDebug);
 }
 //------------------------------------------------------------------------------
@@ -181,12 +187,14 @@ void CvDllMap::RecalculateLandmasses()
 //------------------------------------------------------------------------------
 void CvDllMap::Read(FDataStream& kStream)
 {
-	m_pMap->Read(kStream);
+	m_pMap->Read(CvBufferedReadStream::Get(kStream));
 }
 //------------------------------------------------------------------------------
 void CvDllMap::Write(FDataStream& kStream) const
 {
-	m_pMap->Write(kStream);
+	CvBufferedWriteStream kBuffered(kStream);
+	m_pMap->Write(kBuffered);
+	kBuffered.Flush();
 }
 //------------------------------------------------------------------------------
 int CvDllMap::Validate()

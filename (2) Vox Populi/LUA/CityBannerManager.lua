@@ -108,9 +108,10 @@ function RefreshCityBanner(cityBanner, iActiveTeam, iActivePlayer)
 	local bHasDiplomat = false;
 	local strSpyName = nil;
 	local strSpyRank = nil;
+	local isAutomated = false;
 
 	if(city ~= nil) then
-		local isAutomated = city:IsProductionAutomated() and player:IsHuman() and not city:IsPuppet();
+		isAutomated = city:IsProductionAutomated() and player:IsHuman() and not city:IsPuppet();
 		local cityX = city:GetX();
 		local cityY = city:GetY();
 
@@ -412,12 +413,19 @@ function RefreshCityBanner(cityBanner, iActiveTeam, iActivePlayer)
 			controls.CityHasFranchise:SetHide(true);
 		end
 
-		-- CityHasAirport Status
-		if (city:IsHasBuilding(GameInfoTypes["BUILDING_AIRPORT"])) then
-			controls.CityHasAirport:SetHide(false);
-			controls.CityHasAirport:SetToolTipString(Locale.ConvertTextKey( "TXT_KEY_CITY_HAS_AIRPORT"));
+		-- CityCanAirlift Status
+		if (city:CanAirlift()) then
+			controls.CityCanAirlift:SetHide(false);
+			controls.CityCanAirlift:SetToolTipString(Locale.ConvertTextKey( "TXT_KEY_CITY_HAS_AIRLIFT"));
 		else
-			controls.CityHasAirport:SetHide(true);
+			controls.CityCanAirlift:SetHide(true);
+		end
+		-- CityCanSealift Status
+		if (city:CanSealift()) then
+			controls.CityCanSealift:SetHide(false);
+			controls.CityCanSealift:SetToolTipString(Locale.ConvertTextKey( "TXT_KEY_CITY_HAS_SEALIFT"));
+		else
+			controls.CityCanSealift:SetHide(true);
 		end
 
 		-- CityHasObstacle Status
@@ -472,13 +480,6 @@ function RefreshCityBanner(cityBanner, iActiveTeam, iActivePlayer)
 
 		-- Update strength
 		local cityStrengthStr = math.floor(city:GetStrengthValue() / 100);
-
-		local garrisonedUnit = city:GetGarrisonedUnit();
-		if garrisonedUnit == nil then
-			if isActiveTeamCity then
-				controls.GarrisonFrame:SetHide(true);
-			end
-		end
 
 		local iCityDamage = city:GetDamage()
 		local iCityMaxHP = city:GetMaxHitPoints()
@@ -1152,10 +1153,6 @@ function OnHexFogEvent( hexPos, fowType, bWholeMap )
 							if fowType == BlackFog  then
 								instance.SubControls.Anchor:SetHide( true );
 							else
-								local garrisonedUnit = city:GetGarrisonedUnit();
-								if garrisonedUnit and not UnitMoving(garrisonedUnit:GetOwner(), garrisonedUnit:GetID()) then
-									GarrisonComplete( instance, city );
-								end
 								instance.SubControls.Anchor:SetHide( false );
 							end
 						end
@@ -1315,60 +1312,6 @@ function OnBannerClick( x, y )
 	end
 end
 
-------------------------------------------------------------
-------------------------------------------------------------
-function GarrisonComplete( cityBanner, pCity )
-	local active_team = Players[Game.GetActivePlayer()]:GetTeam();
-	local team = Players[cityBanner.playerID]:GetTeam();
-
-	local controls = cityBanner.SubControls;
-	if active_team == team then
-		controls.GarrisonFrame:SetHide(false);
-	end
-end
-
--------------------------------------------------
--- On Unit Garrison
--------------------------------------------------
-function OnUnitGarrison( playerID, unitID, bGarrisoned )
-	if bGarrisoned and not UnitMoving(playerID, unitID) then
-		local player = Players[ playerID ];
-		local unit = player:GetUnitByID( unitID );
-		local cityBanners = Instances[ playerID ];
-		if unit ~= nil and cityBanners ~= nil then
-			local city = unit:GetGarrisonedCity();
-			if city ~= nil then
-				local banner = cityBanners[city:GetID()];
-				if banner ~= nil then
-					GarrisonComplete( banner, city );
-				end
-			end
-		end
-	end
-end
-Events.UnitGarrison.Add( OnUnitGarrison );
-
--------------------------------------------------
--- On Unit Move Queue Changed
--------------------------------------------------
-function OnUnitMoveQueueChanged( playerID, unitID, bRemainingMoves )
-	if not bRemainingMoves then
-		local player = Players[ playerID ];
-		local unit = player:GetUnitByID( unitID );
-		local cityBanners = Instances[ playerID ];
-		if unit ~= nil and cityBanners ~= nil and unit:IsGarrisoned() then
-			local city = unit:GetGarrisonedCity();
-			if city ~= nil then
-				local banner = cityBanners[city:GetID()];
-				if banner ~= nil then
-					GarrisonComplete( banner, city );
-				end
-			end
-		end
-	end
-end
-Events.UnitMoveQueueChanged.Add( OnUnitMoveQueueChanged );
-
 -------------------------------------------------
 -------------------------------------------------
 function OnProdClick( cityID, prodName )
@@ -1425,91 +1368,6 @@ function OnCityBannerActivePlayerChanged( iActivePlayer, iPrevActivePlayer )
 	end
 end
 Events.GameplaySetActivePlayer.Add(OnCityBannerActivePlayerChanged);
-
-------------------------------------------------------------
-------------------------------------------------------------
-function HideGarrisonRing(iX, iY, bHide)
-
-	local pPlot = Map.GetPlot( iX, iY );
-	if pPlot ~= nil then
-		local pCity = pPlot:GetPlotCity();
-		if pCity ~= nil then
-			local cityID = pCity:GetID();
-			local playerID = pCity:GetOwner();
-			if playerID ~= -1 then
-				-- Only the active team has a Garrison ring
-				local eActiveTeam = Players[Game.GetActivePlayer()]:GetTeam();
-				local eCityTeam = Players[playerID]:GetTeam();
-
-				if eActiveTeam == eCityTeam then
-					local playerTable = Instances[ playerID ];
-					if playerTable then
-						local pBannerInstance = playerTable[ cityID ];
-						if pBannerInstance ~= nil then
-							if (bHide) then
-								pBannerInstance.SubControls.GarrisonFrame:SetHide(true);
-							else
-								-- Only show it if we really need to
-								local garrisonedUnit = pCity:GetGarrisonedUnit();
-								if garrisonedUnit ~= nil then
-									pBannerInstance.SubControls.GarrisonFrame:SetHide(false);
-								end
-							end
-						end
-					end
-				end
-			end
-		end
-	end
-end
-------------------------------------------------------------
-------------------------------------------------------------
-function OnCombatBegin( attackerPlayerID,
-                        attackerUnitID,
-                        attackerUnitDamage,
-                        attackerFinalUnitDamage,
-                        attackerMaxHitPoints,
-                        defenderPlayerID,
-                        defenderUnitID,
-                        defenderUnitDamage,
-                        defenderFinalUnitDamage,
-                        defenderMaxHitPoints,
-                        bContinuation,
-                        attackerX,
-                        attackerY,
-                        defenderX,
-                        defenderY )
-    print( "CityBanner CombatBegin" );
-
-	HideGarrisonRing(attackerX, attackerY, true);
-	HideGarrisonRing(defenderX, defenderY, true);
-end
-Events.RunCombatSim.Add( OnCombatBegin );
-
-
-------------------------------------------------------------
-------------------------------------------------------------
-function OnCombatEnd( attackerPlayerID,
-                      attackerUnitID,
-                      attackerUnitDamage,
-                      attackerFinalUnitDamage,
-                      attackerMaxHitPoints,
-                      defenderPlayerOD,
-                      defenderUnitID,
-                      defenderUnitDamage,
-                      defenderFinalUnitDamage,
-                      defenderMaxHitPoints,
-                      attackerX,
-                      attackerY,
-					  defenderX,
-                      defenderY )
-
-    print( "CityBanner CombatEnd" );
-
-	HideGarrisonRing(attackerX, attackerY, false);
-	HideGarrisonRing(defenderX, defenderY, false);
-end
-Events.EndCombatSim.Add( OnCombatEnd );
 
 --------------------------------------------------------------
 -- The active player's turn has begin, make sure their range strike icons are correct

@@ -103,8 +103,6 @@
 				<Box Anchor="C,T" Offset="0,1" Size="98,1" Color="255,255,255,64"/>
 				<Box Anchor="C,B" Size="98,2" Color="0,0,0,64"/>
 			</Box>
-			<!-- Garrison Frame -->
-			<Image ID="GarrisonFrame" Anchor="C,C" Offset="-42,-40" Size="64,64" Texture="GarrisonFrame.dds"/>
 			<!--  City Strength -->
 			<Container ID="CityStrengthContainer" Anchor="C,C" Offset="0,-28" Size="50,20" ToolTip="TXT_KEY_CITYVIEW_CITY_COMB_STRENGTH_TT" />
 			<Label ID="CityStrength" Anchor="C,C" Offset="6,-28" Font="TwCenMT16" ColorSet="Beige_Black_Alpha" FontStyle="Stroke" ForceNonIME="1" ToolTip="TXT_KEY_CITYVIEW_CITY_COMB_STRENGTH_TT"/>
@@ -125,7 +123,8 @@
 				<Label ID="CityIsCityState" String="[ICON_CITY_STATE]" Hidden="1"/>
 				<Label ID="CityIsMined" String="[ICON_MINEFIELD]"/>
 				<Label ID="CityIsUnhappy" String="[ICON_HAPPINESS_3]"/>
-				<Label ID="CityHasAirport" String="[ICON_AIRPORT]"/>
+				<Label ID="CityCanAirlift" String="[ICON_AIRPORT]"/>
+				<Label ID="CityCanSealift" String="[ICON_CARGO_SHIP]"/>
 				<Label ID="CityHasOffice" String="[ICON_OFFICE]"/>
 				<Label ID="CityHasFranchise" String="[ICON_FRANCHISE]"/>
 				<Label ID="CityHasObstacle" String="[ICON_BORDER_OBSTRUCTION]"/>
@@ -205,8 +204,6 @@
 				<Box Anchor="C,T" Offset="0,1" Size="98,1" Color="255,255,255,64"/>
 				<Box Anchor="C,B" Size="98,2" Color="0,0,0,64"/>
 			</Box>
-			<!-- Garrison Frame -->
-			<Image ID="GarrisonFrame" Anchor="C,C" Offset="-42,-37" Size="64,64" Texture="GarrisonFrameOther.dds"/>
 			<!--  City Strength -->
 			<Container ID="CityStrengthContainer" Anchor="C,C" Offset="0,-24" Size="50,20" ToolTip="TXT_KEY_CITYVIEW_CITY_COMB_STRENGTH_TT"/>
 			<Label ID="CityStrength" Anchor="C,C" Offset="6,-24" Font="TwCenMT16" ColorSet="Beige_Black_Alpha" ForceNonIME="1" FontStyle="Stroke" ToolTip="TXT_KEY_CITYVIEW_CITY_COMB_STRENGTH_TT"/>
@@ -225,7 +222,8 @@
 				<Label ID="CityIsOccupied" String="[ICON_OCCUPIED]"/>
 				<Label ID="CityIsMined" String="[ICON_MINEFIELD]"/>
 				<Label ID="CityIsUnhappy" String="[ICON_HAPPINESS_3]"/>
-				<Label ID="CityHasAirport" String="[ICON_AIRPORT]"/>
+				<Label ID="CityCanAirlift" String="[ICON_AIRPORT]"/>
+				<Label ID="CityCanSealift" String="[ICON_CARGO_SHIP]"/>
 				<Label ID="CityHasOffice" String="[ICON_OFFICE]"/>
 				<Label ID="CityHasFranchise" String="[ICON_FRANCHISE]"/>
 				<Label ID="CityHasObstacle" String="[ICON_BORDER_OBSTRUCTION]"/>

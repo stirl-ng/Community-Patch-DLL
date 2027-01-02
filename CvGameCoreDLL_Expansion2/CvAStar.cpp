@@ -85,15 +85,19 @@ void DumpNodeList(const std::vector<CvAStarNode*>& nodes)
 	}
 }
 
-int SMovePlot::effectivePathLength(int iMovesPerTurn) const
-{ 
-	return iNormalizedDistanceRaw / (SPath::getNormalizedDistanceBase() * max(1,iMovesPerTurn)); 
-}
 
 //	--------------------------------------------------------------------------------
 /// Constructor
 CvAStar::CvAStar()
-    : m_iColumns(0),
+    : udDestValid(NULL),
+      udHeuristic(NULL),
+      udCost(NULL),
+      udValid(NULL),
+      udGetExtraChildrenFunc(NULL),
+      udInitializeFunc(NULL),
+      udUninitializeFunc(NULL),
+      m_iCurrentGenerationID(0),
+      m_iColumns(0),
       m_iRows(0),
       m_iXstart(0),
       m_iYstart(0),
@@ -102,26 +106,18 @@ CvAStar::CvAStar()
       m_iDestHitCount(0),
       m_bWrapX(false),
       m_bWrapY(false),
-      m_bHeapDirty(false),
-      udDestValid(NULL),
-      udHeuristic(NULL),
-      udCost(NULL),
-      udValid(NULL),
-      udGetExtraChildrenFunc(NULL),
-      udInitializeFunc(NULL),
-      udUninitializeFunc(NULL),
-      m_iCurrentGenerationID(0),
       m_pBest(NULL),
-      m_ppaaNodes(NULL),
-      m_ppaaNeighbors(NULL),
       m_iProcessedNodes(0),
       m_iTestedNodes(0),
       m_iRounds(0),
+      m_ppaaNodes(NULL),
+      m_ppaaNeighbors(NULL),
       m_iBasicPlotCost(1),
       m_iMovesCached(0),
       m_iTurnsCached(0),
 	  m_bAirliftCitiesChecked(false),
 	  m_bAirliftImprovementsChecked(false),
+	  m_bSealiftCitiesChecked(false),
 	  m_bChangePortCitiesChecked(false),
       m_strName("AStar") // for debugging
 {
@@ -145,6 +141,10 @@ void CvAStar::DeInit()
 	{
 		for(int iI = 0; iI < m_iColumns; iI++)
 		{
+			//nodes were created with placement new, so run the destructors to free the child vectors
+			for(int iJ = 0; iJ < m_iRows; iJ++)
+				m_ppaaNodes[iI][iJ].~CvAStarNode();
+
 			FFREEALIGNED(m_ppaaNodes[iI]);
 		}
 
@@ -176,7 +176,6 @@ void CvAStar::Initialize(int iColumns, int iRows, bool bWrapX, bool bWrapY)
 
 	m_bWrapX = bWrapX;
 	m_bWrapY = bWrapY;
-	m_bHeapDirty = false;
 
 	m_pBest = NULL;
 
@@ -256,12 +255,15 @@ void CvAStar::Reset()
 
 	m_bAirliftCitiesChecked = false;
 	m_bAirliftImprovementsChecked = false;
+	m_bSealiftCitiesChecked = false;
 	m_bChangePortCitiesChecked = false;
 
 	//will be set multiple times but who cares
 	g_bPathFinderLogging = false;
+#if defined(MOD_CORE_DEBUGGING)
 	g_svPathLog.clear();
 	g_svPathLog.reserve(10000);
+#endif
 }
 
 
@@ -348,7 +350,13 @@ bool CvAStar::FindPathWithCurrentConfiguration(int iXstart, int iYstart, int iXd
 	//this is the version number for the node cache
 	m_iCurrentGenerationID++;
 	if (m_iCurrentGenerationID==0xFFFF)
+	{
+		// Reset only clears queued nodes. Rejected candidates can still have an old generation tag.
+		for (int x = 0; x < m_iColumns; ++x)
+			for (int y = 0; y < m_iRows; ++y)
+				m_ppaaNodes[x][y].m_kCostCacheData.iGenerationID = 0;
 		m_iCurrentGenerationID = 1;
+	}
 
 	m_iXdest = iXdest;
 	m_iYdest = iYdest;
@@ -486,20 +494,81 @@ CvAStarNode* CvAStar::GetBest()
 	if (m_openNodes.empty())
 		return NULL;
 
-	//make sure heap order is valid after all the updates in the previous round
-	if (m_bHeapDirty)
+	//take the best node from the top of the heap and fill the gap with the last node
+	CvAStarNode* temp = m_openNodes.front();
+	CvAStarNode* last = m_openNodes.back();
+	m_openNodes.pop_back();
+	if (!m_openNodes.empty())
 	{
-		std::make_heap(m_openNodes.begin(),m_openNodes.end(),PrNodeIsBetter());
-		m_bHeapDirty = false;
+		m_openNodes[0] = last;
+		last->m_iOpenListIndex = 0;
+		SiftDownOpenNode(0);
 	}
-
-	std::pop_heap(m_openNodes.begin(),m_openNodes.end(),PrNodeIsBetter());
-	CvAStarNode* temp = m_openNodes.back();	m_openNodes.pop_back();
 
 	//move the node to the closed list
 	temp->m_bIsOpen = false;
+	temp->m_iOpenListIndex = -1;
 	m_closedNodes.push_back(temp);
 	return temp;
+}
+
+//	--------------------------------------------------------------------------------
+/// Restore heap order after the cost of an open node has changed
+void CvAStar::UpdateOpenNode(CvAStarNode* node)
+{
+	int iIndex = node->m_iOpenListIndex;
+	SiftUpOpenNode(iIndex);
+	if (node->m_iOpenListIndex == iIndex)
+		SiftDownOpenNode(iIndex);
+}
+
+//	--------------------------------------------------------------------------------
+/// Move an open node towards the top of the heap while it is better than its parent
+void CvAStar::SiftUpOpenNode(int iIndex)
+{
+	PrNodeIsBetter isWorse; //sorts the best node first, so it returns true if lhs is worse than rhs
+	CvAStarNode* node = m_openNodes[iIndex];
+	while (iIndex > 0)
+	{
+		int iParent = (iIndex - 1) / 2;
+		CvAStarNode* parent = m_openNodes[iParent];
+		if (!isWorse(parent, node))
+			break;
+
+		m_openNodes[iIndex] = parent;
+		parent->m_iOpenListIndex = iIndex;
+		iIndex = iParent;
+	}
+	m_openNodes[iIndex] = node;
+	node->m_iOpenListIndex = iIndex;
+}
+
+//	--------------------------------------------------------------------------------
+/// Move an open node towards the bottom of the heap while one of its children is better
+void CvAStar::SiftDownOpenNode(int iIndex)
+{
+	PrNodeIsBetter isWorse; //sorts the best node first, so it returns true if lhs is worse than rhs
+	int iSize = (int)m_openNodes.size();
+	CvAStarNode* node = m_openNodes[iIndex];
+	while (true)
+	{
+		int iChild = 2 * iIndex + 1;
+		if (iChild >= iSize)
+			break;
+
+		//pick the better child
+		if (iChild + 1 < iSize && isWorse(m_openNodes[iChild], m_openNodes[iChild + 1]))
+			iChild++;
+
+		if (!isWorse(node, m_openNodes[iChild]))
+			break;
+
+		m_openNodes[iIndex] = m_openNodes[iChild];
+		m_openNodes[iIndex]->m_iOpenListIndex = iIndex;
+		iIndex = iChild;
+	}
+	m_openNodes[iIndex] = node;
+	node->m_iOpenListIndex = iIndex;
 }
 
 // --------------------
@@ -540,6 +609,12 @@ void CvAStar::CreateChildren(CvAStarNode* node)
 {
 	LogNodeAction(node, m_iRounds, NS_CURRENT);
 
+	// LinkChild rejects every move past the turn limit. Still enumerate transfers
+	// because they update the search's record of destinations already checked.
+	if (m_sData.ePath == PT_UNIT_MOVEMENT && node->m_iMoves == 0 &&
+		node->m_iTurns + 1 >= m_sData.iMaxTurns && !node->m_kCostCacheData.hasTransport())
+		return;
+
 	//one is enough, theoretically we could add one for every neighbor
 	bool bHaveStopNodeHere = false;
 
@@ -577,7 +652,7 @@ void CvAStar::CreateChildren(CvAStarNode* node)
 	{
 		vector<pair<int, int>> extraChildren;
 		GetExtraChildren(node,extraChildren);
-		if (extraChildren.size() > 0)
+		if (!extraChildren.empty())
 		{
 			// update the cache flags if we have found extra children
 			if (node->m_kCostCacheData.bCanAirliftFromPlotCity)
@@ -656,9 +731,8 @@ NodeState CvAStar::LinkChild(CvAStarNode* node, CvAStarNode* check)
 	{
 		if(iKnownCost < check->m_iKnownCost)
 		{
-			//heap order will be restored when calling getBest
-			m_bHeapDirty = true;
 			NodeAddedToPath(node, check, iKnownCost, ASNC_OPENADD_UP);
+			UpdateOpenNode(check);
 		}
 	}
 	//is the new node on the closed list?
@@ -697,7 +771,7 @@ void CvAStar::AddToOpen(CvAStarNode* addnode)
 {
 	addnode->m_bIsOpen = true;
 	m_openNodes.push_back(addnode);
-	std::push_heap(m_openNodes.begin(),m_openNodes.end(),PrNodeIsBetter());
+	SiftUpOpenNode((int)m_openNodes.size() - 1);
 }
 
 const CvAStarNode * CvAStar::GetNode(int iCol, int iRow) const
@@ -728,12 +802,11 @@ void CvAStar::UpdateDownstreamNodes(CvAStarNode* node)
 
 			if(iKnownCost < kid->m_iKnownCost)
 			{
-				//heap order will be restored when calling getBest()
-				if (kid->m_bIsOpen)
-					m_bHeapDirty = true;
-
 				//also need to check closed nodes, they might have open children!
 				NodeAddedToPath(parent, kid, iKnownCost, ASNC_PARENTADD_UP);
+
+				if (kid->m_bIsOpen)
+					UpdateOpenNode(kid);
 
 				if (std::find(storedNodes.begin(),storedNodes.end(),kid) == storedNodes.end())
 					storedNodes.push_back(kid);
@@ -795,64 +868,6 @@ SPath CvAStar::GetCurrentPath(TurnCountMode eMode) const
 	return ret;
 }
 
-//	--------------------------------------------------------------------------------
-/// check if a stored path is still viable
-bool CvAStar::VerifyPath(const SPath& path)
-{
-	bool bHadLock = gDLL->HasGameCoreLock();
-	if(!bHadLock)
-		gDLL->GetGameCoreLock();
-
-	//set the right config
-	if (!Configure(path.sConfig))
-	{
-		if(!bHadLock)
-			gDLL->ReleaseGameCoreLock();
-		return false;
-	}
-
-	//a single plot is always valid
-	if (path.vPlots.size()<2)
-	{
-		if(!bHadLock)
-			gDLL->ReleaseGameCoreLock();
-		return false;
-	}
-
-	m_sData = path.sConfig;
-	if (udInitializeFunc)
-		udInitializeFunc(m_sData,this);
-
-	bool bResult = true;
-	int iKnownCost = 0;
-	for (size_t i=1; i<path.vPlots.size(); i++)
-	{
-		CvAStarNode& current = m_ppaaNodes[ path.vPlots[i-1].x ][ path.vPlots[i-1].y ];
-		CvAStarNode& next = m_ppaaNodes[ path.vPlots[i].x ][ path.vPlots[i].y ];
-
-		if ( udFunc(udValid, &current, &next, m_sData) )
-		{
-			iKnownCost += udFunc(udCost, &current, &next, m_sData);
-			if (iKnownCost > path.iTotalCost)
-			{
-				bResult = false;
-				break;
-			}
-		}
-		else
-		{
-			bResult = false;
-			break;
-		}
-	}
-
-	if (udUninitializeFunc)
-		udUninitializeFunc(m_sData,this);
-
-	if(!bHadLock)
-		gDLL->ReleaseGameCoreLock();
-	return bResult;
-}
 
 //C-STYLE NON-MEMBER FUNCTIONS
 
@@ -915,9 +930,19 @@ void UnitPathUninitialize(const SPathFinderUserData&, CvAStar*)
 }
 
 //-------------------------------------------------------------------------------------
-// get all information which depends on a particular node. 
+// whether a tactical plan has moved an enemy combat unit onto this plot
+static bool PlannedEnemyOnPlot(const SPathFinderUserData& data, const CvPlot* pPlot)
+{
+	for (size_t i = 0; i < data.plannedEnemies.size(); ++i)
+		if (data.plannedEnemies[i].iPlotIndex == pPlot->GetPlotIndex())
+			return true;
+	return false;
+}
+
+//-------------------------------------------------------------------------------------
+// get all information which depends on a particular node.
 // this is versioned, so we don't need to recalculate during the same pathfinding operation
-void UpdateNodeCacheData(CvAStarNode* node, const CvUnit* pUnit, const CvAStar* finder)
+void UpdateNodeCacheData(const CvAStarNode* node, const CvUnit* pUnit, const CvAStar* finder)
 {
 	if (!node || !pUnit)
 		return;
@@ -925,6 +950,9 @@ void UpdateNodeCacheData(CvAStarNode* node, const CvUnit* pUnit, const CvAStar* 
 	CvPathNodeCacheData& kToNodeCacheData = node->m_kCostCacheData;
 	if (kToNodeCacheData.iGenerationID==finder->GetCurrentGenerationID())
 		return;
+
+	//a new search may have a different unit, so forget the end turn danger
+	kToNodeCacheData.bEndTurnDangerKnown = false;
 
 	const CvPlot* pPlot = GC.getMap().plotUnchecked(node->m_iX, node->m_iY);
 	TeamTypes eUnitTeam = pUnit->getTeam();
@@ -953,6 +981,8 @@ void UpdateNodeCacheData(CvAStarNode* node, const CvUnit* pUnit, const CvAStar* 
 	const CvPlot* pAirliftFromPlot = pUnit->getAirliftFromPlot(pPlot, true);
 	kToNodeCacheData.bCanAirliftFromPlotCity = pAirliftFromPlot && pAirliftFromPlot->isCity();
 	kToNodeCacheData.bCanAirliftFromPlotImprovement = pAirliftFromPlot && !pAirliftFromPlot->isCity();
+	const CvPlot* pSealiftFromPlot = pUnit->getSealiftFromPlot(pPlot, true);
+	kToNodeCacheData.bCanSealiftFromPlotCity = pSealiftFromPlot && pSealiftFromPlot->isCity();
 	kToNodeCacheData.bCanChangePortFromPlot = pUnit->canChangeAdmiralPort(pPlot);
 
 	kToNodeCacheData.bIsVisibleEnemyUnit = false;
@@ -973,6 +1003,13 @@ void UpdateNodeCacheData(CvAStarNode* node, const CvUnit* pUnit, const CvAStar* 
 		{
 			kToNodeCacheData.bIsVisibleEnemyUnit = pPlot->isVisibleEnemyUnit(pUnit);
 			kToNodeCacheData.bIsVisibleEnemyCombatUnit = pPlot->isVisibleEnemyDefender(pUnit);
+		}
+
+		//a tactical plan can move an enemy combat unit here
+		if (finder->HaveFlag(CvUnit::MOVEFLAG_SELECTIVE_ZOC) && PlannedEnemyOnPlot(finder->GetData(), pPlot))
+		{
+			kToNodeCacheData.bIsVisibleEnemyUnit = true;
+			kToNodeCacheData.bIsVisibleEnemyCombatUnit = true;
 		}
 
 		kToNodeCacheData.bIsVisibleNeutralCombatUnit = pPlot->isNeutralUnit(pUnit->getOwner(), true, true);
@@ -1039,18 +1076,18 @@ bool CvPathFinder::DestinationReached(int iToX, int iToY) const
 	if (iToX==-1 || iToY==-1)
 		return false;
 
-	int iDistance = ::plotDistance(iToX, iToY, GetDestX(), GetDestY());
 	if ( HaveFlag(CvUnit::MOVEFLAG_APPROX_TARGET_RING2) )
 	{
+		//the main check (do not allow the actual target plot! it's probably occupied by the enemy)
+		int iDistance = ::plotDistance(iToX, iToY, GetDestX(), GetDestY());
+		if (iDistance > 2 || iDistance < 1)
+			return false;
+
 		if (HaveFlag(CvUnit::MOVEFLAG_APPROX_TARGET_NATIVE_DOMAIN))
 			if (GetNode(iToX,iToY)->m_kCostCacheData.bIsNonNativeDomain)
 				return false;
 
 		if (!CanEndTurnAtNode(GetNode(iToX, iToY)))
-			return false;
-
-		//the main check (do not allow the actual target plot! it's probably occupied by the enemy)
-		if (iDistance > 2 || iDistance < 1)
 			return false;
 
 		//need to make sure there are no mountains/ice plots in between
@@ -1058,15 +1095,15 @@ bool CvPathFinder::DestinationReached(int iToX, int iToY) const
 	}
 	else if ( HaveFlag(CvUnit::MOVEFLAG_APPROX_TARGET_RING1) )
 	{
+		//the main check (do not allow the actual target plot! it's probably occupied by the enemy)
+		if (::plotDistance(iToX, iToY, GetDestX(), GetDestY()) != 1)
+			return false;
+
 		if (HaveFlag(CvUnit::MOVEFLAG_APPROX_TARGET_NATIVE_DOMAIN))
 			if (GetNode(iToX,iToY)->m_kCostCacheData.bIsNonNativeDomain)
 				return false;
 
 		if (!CanEndTurnAtNode(GetNode(iToX, iToY)))
-			return false;
-
-		//the main check (do not allow the actual target plot! it's probably occupied by the enemy)
-		if (iDistance != 1)
 			return false;
 
 		return true;
@@ -1282,9 +1319,15 @@ int PathEndTurnCost(CvPlot* pToPlot, const CvPathNodeCacheData& kToNodeCacheData
 		if (!pToPlot->isVisible(eUnitTeam))
 			iCost += PATH_END_TURN_INVISIBLE_WEIGHT;
 
-		//calculcate danger. this is expensive but the last result is cached for each plot
+		//calculcate danger. this is expensive, so compute it once per plot per search
+		//every route which ends the turn here sees the same danger
 		//note: it includes an overkill factor because usually not all enemy units will attack this one unit
-		int iPlotDanger = pUnit->GetDanger(pToPlot);
+		if (!kToNodeCacheData.bEndTurnDangerKnown)
+		{
+			kToNodeCacheData.iEndTurnDanger = pUnit->GetDanger(pToPlot);
+			kToNodeCacheData.bEndTurnDangerKnown = true;
+		}
+		int iPlotDanger = kToNodeCacheData.iEndTurnDanger;
 
 		//we should give more weight to the first end-turn plot, the danger values for future stops are less concrete
 		int iFutureFactor = std::max(1,4-iTurnsInFuture);
@@ -1386,7 +1429,7 @@ int PathCost(const CvAStarNode* parent, const CvAStarNode* node, const SPathFind
 
 	//this is quite tricky with passable ice plots which can be either water or land
 	bool bToPlotIsWater = kToNodeCacheData.bIsNonNativeDomain || (eUnitDomain==DOMAIN_SEA && pToPlot->isWater());
-	bool bFromPlotIsWater = kFromNodeCacheData.bIsNonNativeDomain || (eUnitDomain==DOMAIN_SEA && pToPlot->isWater());
+	bool bFromPlotIsWater = kFromNodeCacheData.bIsNonNativeDomain || (eUnitDomain==DOMAIN_SEA && pFromPlot->isWater());
 
 	if (iStartMoves==0)
 	{
@@ -1410,7 +1453,7 @@ int PathCost(const CvAStarNode* parent, const CvAStarNode* node, const SPathFind
 		if (bCheckZOC)
 		{
 			if (finder->HaveFlag(CvUnit::MOVEFLAG_SELECTIVE_ZOC))
-				iMovementCost = CvUnitMovement::MovementCostSelectiveZOC(pUnit, pFromPlot, pToPlot, iStartMoves, iMaxMoves, kToNodeCacheData.plotMovementCostMultiplier, kToNodeCacheData.plotMovementCostAdder, data.plotsToIgnoreForZOC);
+				iMovementCost = CvUnitMovement::MovementCostSelectiveZOC(pUnit, pFromPlot, pToPlot, iStartMoves, iMaxMoves, kToNodeCacheData.plotMovementCostMultiplier, kToNodeCacheData.plotMovementCostAdder, data.plotsToIgnoreForZOC, &data.plannedEnemies);
 			else
 				iMovementCost = CvUnitMovement::MovementCost(pUnit, pFromPlot, pToPlot, iStartMoves, iMaxMoves, kToNodeCacheData.plotMovementCostMultiplier, kToNodeCacheData.plotMovementCostAdder);
 		}
@@ -1532,11 +1575,13 @@ int PathValid(const CvAStarNode* parent, const CvAStarNode* node, const SPathFin
 	if (parent == NULL)
 		return TRUE;
 
-	// Cached values for this node that we will use
-	const CvPathNodeCacheData& kToNodeCacheData = node->m_kCostCacheData;
-	const CvPathNodeCacheData& kFromNodeCacheData = parent->m_kCostCacheData;
 	const UnitPathCacheData* pCacheData = reinterpret_cast<const UnitPathCacheData*>(finder->GetScratchBuffer());
 	CvUnit* pUnit = pCacheData->pUnit;
+
+	// Fill each candidate on first use, including transfers that only become available after a stop.
+	UpdateNodeCacheData(node, pUnit, finder);
+	const CvPathNodeCacheData& kToNodeCacheData = node->m_kCostCacheData;
+	const CvPathNodeCacheData& kFromNodeCacheData = parent->m_kCostCacheData;
 	TeamTypes eUnitTeam = pCacheData->getTeam();
 
 		if (!kToNodeCacheData.bIsRevealedToTeam && !pUnit->isHuman(ISHUMAN_AI_UNITS) && !finder->HaveFlag(CvUnit::MOVEFLAG_PRETEND_ALL_REVEALED) && pUnit->AI_getUnitAIType()!=UNITAI_EXPLORE)
@@ -1590,6 +1635,13 @@ int PathValid(const CvAStarNode* parent, const CvAStarNode* node, const SPathFin
 		if (!kToNodeCacheData.bIsVisibleEnemyCombatUnit && !kToNodeCacheData.bIsVisibleEnemyUnit && !kToNodeCacheData.bIsVisibleNeutralCombatUnit)
 		{
 			if (!canEnterTerritoryAndTerrain(pUnit, pToPlot, kToNodeCacheData.iMoveFlags) || (kToNodeCacheData.bIsNonEnemyCity && !pUnit->IsCivilianUnit()))
+				return FALSE;
+		}
+		else if (finder->HaveFlag(CvUnit::MOVEFLAG_SELECTIVE_ZOC) && PlannedEnemyOnPlot(finder->GetData(), pToPlot))
+		{
+			//the live plot is empty, so canMoveInto would refuse the attack. only a melee attack can end here
+			if (!(kToNodeCacheData.iMoveFlags & CvUnit::MOVEFLAG_ATTACK) || pUnit->isOutOfAttacks() || pUnit->IsCityAttackOnly() ||
+				!pUnit->isNativeDomain(pToPlot) || !canEnterTerritoryAndTerrain(pUnit, pToPlot, kToNodeCacheData.iMoveFlags))
 				return FALSE;
 		}
 		else
@@ -1669,7 +1721,6 @@ void CvTwoLayerPathFinder::NodeAddedToPath(CvAStarNode* parent, CvAStarNode* nod
 {
 	const UnitPathCacheData* pCacheData = reinterpret_cast<const UnitPathCacheData*>(GetScratchBuffer());
 	const CvUnit* pUnit = pCacheData->pUnit;
-	bool bUpdateCacheForNeighbors = false;
 
 	//failsafe
 	if (node == parent)
@@ -1698,8 +1749,8 @@ void CvTwoLayerPathFinder::NodeAddedToPath(CvAStarNode* parent, CvAStarNode* nod
 		node->m_iStartMovesForTurn = pCacheData->baseMoves( pPlot->needsEmbarkation(pUnit) );
 
 		AddToOpen(node);
-		UpdateNodeCacheData(node,pUnit,this);
-		bUpdateCacheForNeighbors = true;
+		// The starting tile is the only one that does not go through PathValid.
+		UpdateNodeCacheData(node, pUnit, this);
 	}
 	else
 	{
@@ -1719,40 +1770,8 @@ void CvTwoLayerPathFinder::NodeAddedToPath(CvAStarNode* parent, CvAStarNode* nod
 			node->m_iStartMovesForTurn = parent->m_iStartMovesForTurn;
 		}
 
-		//otherwise we don't need to update the cache, it has already been done in a previous call
 		if (operation == ASNC_NEWADD)
-		{
-			bUpdateCacheForNeighbors = true;
 			AddToOpen(node);
-		}
-	}
-
-	if (bUpdateCacheForNeighbors)
-	{
-		//update cache for also all possible children
-		for(int i = 0; i < NUM_DIRECTION_TYPES; i++)
-		{
-			CvAStarNode* neighbor = node->m_apNeighbors[i];
-			UpdateNodeCacheData(neighbor,pUnit,this);
-		}
-
-		//non local neighbors
-		if (udGetExtraChildrenFunc)
-		{
-			vector<pair<int, int>> extraChildren;
-			GetExtraChildren(node, extraChildren);
-			for (size_t i = 0; i < extraChildren.size(); i++)
-			{
-				int x = extraChildren[i].first;
-				int y = extraChildren[i].second;
-
-				if (isValid(x, y))
-				{
-					CvAStarNode* neighbor = GetNodeMutable(x, y);
-					UpdateNodeCacheData(neighbor, pUnit, this);
-				}
-			}
-		}
 	}
 }
 
@@ -1812,6 +1831,13 @@ int StepDestValid(int iToX, int iToY, const SPathFinderUserData&, const CvAStar*
 int StepHeuristic(int /*iCurrentX*/, int /*iCurrentY*/, int iNextX, int iNextY, int iDestX, int iDestY, int /*iBaseMoves*/)
 {
 	return plotDistance(iNextX, iNextY, iDestX, iDestY) * PATH_BASE_COST;
+}
+
+//	--------------------------------------------------------------------------------
+/// Heuristic cost for land trade routes. Plot costs can be much lower than PATH_BASE_COST, see TradePathLandCost
+int StepHeuristicTradeLand(int /*iCurrentX*/, int /*iCurrentY*/, int iNextX, int iNextY, int iDestX, int iDestY, int /*iBaseMoves*/)
+{
+	return plotDistance(iNextX, iNextY, iDestX, iDestY) * PATH_BASE_COST / 4;
 }
 
 //	--------------------------------------------------------------------------------
@@ -2204,6 +2230,9 @@ int UnitPathGetExtraChildren(const CvAStarNode* node, const CvAStar* finder, vec
 {
 	out.clear();
 
+	if (!node->m_kCostCacheData.hasTransport())
+		return 0;
+
 	CvPlot* pPlot = GC.getMap().plotCheckInvalid(node->m_iX, node->m_iY);
 	if (!pPlot)
 		return 0;
@@ -2243,7 +2272,7 @@ int UnitPathGetExtraChildren(const CvAStarNode* node, const CvAStar* finder, vec
 
 			for (vector<PlayerTypes>::iterator it = vFriendlyPlayers.begin(); it != vFriendlyPlayers.end(); ++it)
 			{
-				int iCityLoop;
+				int iCityLoop = 0;
 				CvCity* pLoopCity = NULL;
 				for (pLoopCity = GET_PLAYER(*it).firstCity(&iCityLoop); pLoopCity != NULL; pLoopCity = GET_PLAYER(*it).nextCity(&iCityLoop))
 				{
@@ -2266,14 +2295,59 @@ int UnitPathGetExtraChildren(const CvAStarNode* node, const CvAStar* finder, vec
 
 		// todo: improvements that allow airlift
 
+	}	
+	if (node->m_kCostCacheData.bCanSealiftFromPlotCity)
+	{
+		// only with full moves
+		if (node->m_iMoves != pUnit->baseMoves(false) * GD_INT_GET(MOVE_DENOMINATOR) && node->m_iMoves != 0)
+			return 0;
+
+		if (node->m_kCostCacheData.bCanSealiftFromPlotCity)
+		{
+			// valid targets are all sealift cities owned by us or our minor civ allies
+			vector<PlayerTypes> vFriendlyPlayers;
+			vFriendlyPlayers.push_back(ePlayer);
+			for (uint iMinorLoop = MAX_MAJOR_CIVS; iMinorLoop < MAX_CIV_PLAYERS; iMinorLoop++)
+			{
+				PlayerTypes eMinor = (PlayerTypes)iMinorLoop;
+
+				if (!GET_PLAYER(eMinor).isAlive())
+					continue;
+
+				if (GET_PLAYER(eMinor).GetMinorCivAI()->GetAlly() == ePlayer)
+					vFriendlyPlayers.push_back(eMinor);
+			}
+
+			for (vector<PlayerTypes>::iterator it = vFriendlyPlayers.begin(); it != vFriendlyPlayers.end(); ++it)
+			{
+				int iCityLoop = 0;
+				CvCity* pLoopCity = NULL;
+				for (pLoopCity = GET_PLAYER(*it).firstCity(&iCityLoop); pLoopCity != NULL; pLoopCity = GET_PLAYER(*it).nextCity(&iCityLoop))
+				{
+					if (!pLoopCity->CanSealift())
+						continue;
+
+					CvPlot* pCityPlot = pLoopCity->plot();
+					for (int i = 0; i < RING1_PLOTS; i++)
+					{
+						CvPlot* pLoopPlot = iterateRingPlots(pCityPlot, i);
+						if (!pLoopPlot)
+							continue;
+
+						if (pUnit->canSealiftAt(pPlot, pLoopPlot->getX(), pLoopPlot->getY(), true))
+							out.push_back(make_pair(pLoopPlot->getX(), pLoopPlot->getY()));
+					}
+				}
+			}
+		}
 	}
-	else if (node->m_kCostCacheData.bCanChangePortFromPlot)
+	if (node->m_kCostCacheData.bCanChangePortFromPlot)
 	{
 		// great admiral target plots only need to be checked once during pathfinding. they don't depend on the starting plot so considering them early is always better
 		if (finder->IsChangePortCitiesChecked())
 			return 0;
 
-		int iCityLoop;
+		int iCityLoop = 0;
 		CvCity* pLoopCity = NULL;
 		for (pLoopCity = GET_PLAYER(ePlayer).firstCity(&iCityLoop); pLoopCity != NULL; pLoopCity = GET_PLAYER(ePlayer).nextCity(&iCityLoop))
 		{
@@ -2455,24 +2529,60 @@ static int SeaWorkerUnitSafeValid(const CvAStarNode* parent, const CvAStarNode* 
 	return TRUE;
 }
 
-int LandUnitSimpleValid(const CvAStarNode* parent, const CvAStarNode* node, const SPathFinderUserData& data, const CvAStar* finder)
+//the plot test of LandUnitSimpleValid, shared with FillSimplePlotDistances
+static int LandUnitSimplePlotValid(CvPlot* pToPlot, const SPathFinderUserData& data, bool bNoEmbark)
 {
-	if (parent == NULL)
-		return TRUE;
-
-	CvPlot* pToPlot = GC.getMap().plotUnchecked(node->m_iX, node->m_iY); 
-
 	//can't go into the dark
 	CvPlayer& kPlayer = GET_PLAYER(data.ePlayer);
 	if (!pToPlot->isRevealed(kPlayer.getTeam()))
 		return FALSE;
 
 	//check terrain
-	if (pToPlot->isWater() && finder->HaveFlag(CvUnit::MOVEFLAG_NO_EMBARK))
+	if (pToPlot->isWater() && bNoEmbark)
 		return FALSE;
 	if (pToPlot->isDeepWater() && !kPlayer.CanCrossOcean())
 		return FALSE;
 	if (pToPlot->isMountain() && !kPlayer.CanCrossMountain())
+		return FALSE;
+	if (pToPlot->isIce() && !kPlayer.CanCrossIce())
+		return FALSE;
+
+	//check ownership
+	PlayerTypes ePlotOwner = pToPlot->getOwner();
+	if (ePlotOwner == NO_PLAYER || pToPlot->IsFriendlyTerritory(data.ePlayer))
+		return TRUE;
+
+	if (kPlayer.IsAtWarWith(ePlotOwner))
+		return TRUE;
+
+	if (!GET_PLAYER(ePlotOwner).isMajorCiv())
+		return TRUE;
+
+	return FALSE;
+}
+
+int LandUnitSimpleValid(const CvAStarNode* parent, const CvAStarNode* node, const SPathFinderUserData& data, const CvAStar* finder)
+{
+	if (parent == NULL)
+		return TRUE;
+
+	CvPlot* pToPlot = GC.getMap().plotUnchecked(node->m_iX, node->m_iY);
+
+	return LandUnitSimplePlotValid(pToPlot, data, finder->HaveFlag(CvUnit::MOVEFLAG_NO_EMBARK));
+}
+
+//the plot test of NavalUnitSimpleValid, shared with FillSimplePlotDistances
+static int NavalUnitSimplePlotValid(CvPlot* pToPlot, const SPathFinderUserData& data, bool bNoOcean)
+{
+	//can't go into the dark
+	CvPlayer& kPlayer = GET_PLAYER(data.ePlayer);
+	if (!pToPlot->isRevealed(kPlayer.getTeam()))
+		return FALSE;
+
+	//check terrain
+	if (!pToPlot->isWater() && !pToPlot->isCoastalCityOrPassableImprovement(data.ePlayer, false, true))
+		return FALSE;
+	if (pToPlot->isDeepWater() && bNoOcean)
 		return FALSE;
 	if (pToPlot->isIce() && !kPlayer.CanCrossIce())
 		return FALSE;
@@ -2498,31 +2608,68 @@ int NavalUnitSimpleValid(const CvAStarNode* parent, const CvAStarNode* node, con
 
 	CvPlot* pToPlot = GC.getMap().plotUnchecked(node->m_iX, node->m_iY);
 
-	//can't go into the dark
-	CvPlayer& kPlayer = GET_PLAYER(data.ePlayer);
-	if (!pToPlot->isRevealed(kPlayer.getTeam()))
-		return FALSE;
+	return NavalUnitSimplePlotValid(pToPlot, data, finder->HaveFlag(CvUnit::MOVEFLAG_NO_OCEAN));
+}
 
-	//check terrain
-	if (!pToPlot->isWater() && !pToPlot->isCoastalCityOrPassableImprovement(data.ePlayer, false, true))
-		return FALSE;
-	if (pToPlot->isDeepWater() && finder->HaveFlag(CvUnit::MOVEFLAG_NO_OCEAN))
-		return FALSE;
-	if (pToPlot->isIce() && !kPlayer.CanCrossIce())
-		return FALSE;
+//	--------------------------------------------------------------------------------
+/// Both simple paths have constant step cost, no extra edges and plot-only validity.
+/// BFS discovers each plot at its shortest distance. Write directly to the land or
+/// sea column of the caller's INT_MAX-initialized table, including the start at zero.
+void FillSimplePlotDistances(const CvPlot* pStartPlot, const SPathFinderUserData& data, int iMaxSteps, vector<pair<int, int> >& distances)
+{
+	if (!pStartPlot)
+		return;
 
-	//check ownership
-	PlayerTypes ePlotOwner = pToPlot->getOwner();
-	if (ePlotOwner == NO_PLAYER || pToPlot->IsFriendlyTerritory(data.ePlayer))
-		return TRUE;
+	ASSERT(data.ePath == PT_LAND_UNIT_SIMPLE || data.ePath == PT_NAVAL_UNIT_SIMPLE);
+	bool bNaval = (data.ePath == PT_NAVAL_UNIT_SIMPLE);
+	int iFlag = bNaval ? CvUnit::MOVEFLAG_NO_OCEAN : CvUnit::MOVEFLAG_NO_EMBARK;
+	bool bFlag = ((data.iFlags & iFlag) == iFlag); //CvAStar::HaveFlag on the configured data
 
-	if (kPlayer.IsAtWarWith(ePlotOwner))
-		return TRUE;
+	CvMap& kMap = GC.getMap();
+	int iNumPlots = kMap.numPlots();
+	vector<unsigned char> vTouched(iNumPlots, 0);
+	vector<int> vQueue;
+	if (iMaxSteps == INT_MAX)
+		vQueue.reserve(iNumPlots);
 
-	if (!GET_PLAYER(ePlotOwner).isMajorCiv())
-		return TRUE;
+	int iStart = pStartPlot->GetPlotIndex();
+	if (bNaval)
+		distances[iStart].second = 0;
+	else
+		distances[iStart].first = 0;
+	vTouched[iStart] = 1;
+	vQueue.push_back(iStart);
+	for (size_t iHead = 0; iHead < vQueue.size(); iHead++)
+	{
+		int iPlot = vQueue[iHead];
+		int iSteps = bNaval ? distances[iPlot].second : distances[iPlot].first;
+		if (iSteps >= iMaxSteps)
+			break; // the rest of the queue is at least this far away
 
-	return FALSE;
+		CvPlot** aNeighbors = kMap.getNeighborsUnchecked(iPlot);
+		for (int i = 0; i < NUM_DIRECTION_TYPES; i++)
+		{
+			CvPlot* pNeighbor = aNeighbors[i];
+			if (!pNeighbor)
+				continue;
+
+			int iNeighbor = pNeighbor->GetPlotIndex();
+			if (vTouched[iNeighbor])
+				continue;
+
+			//the test depends on the plot only, so one evaluation decides
+			vTouched[iNeighbor] = 1;
+			int bValid = bNaval ? NavalUnitSimplePlotValid(pNeighbor, data, bFlag) : LandUnitSimplePlotValid(pNeighbor, data, bFlag);
+			if (bValid)
+			{
+				if (bNaval)
+					distances[iNeighbor].second = iSteps + 1;
+				else
+					distances[iNeighbor].first = iSteps + 1;
+				vQueue.push_back(iNeighbor);
+			}
+		}
+	}
 }
 
 //	--------------------------------------------------------------------------------
@@ -2560,11 +2707,8 @@ static int BuildRouteVillageBonus(CvPlot* pPlot, RouteTypes eRouteType, CvBuilde
 		}
 	}
 
-	if (eBuilderTaskingAi->WillNeverBuildVillageOnPlot(pPlot, eRouteType, false/*bIgnoreUnowned*/))
-		return 0;
-
-	// Villages and towns can be built pretty much anywhere
-	return 2;
+	// Scaled by how much a village would beat the alternatives here, below existing villages and planned routes
+	return 60 * eBuilderTaskingAi->GetRouteImprovementGainPercent(pPlot) / 100;
 }
 
 //	--------------------------------------------------------------------------------
@@ -2904,8 +3048,13 @@ bool CvTwoLayerPathFinder::CommonNeighborIsPassable(const CvAStarNode * a, const
 	{
 		CvAStarNode* check = a->m_apNeighbors[i];
 		if (check && plotDistance(check->m_iX, check->m_iY, b->m_iX, b->m_iY) == 1)
+		{
+			// PathCost can test a two-tile approach before we visit the intervening tile.
+			const UnitPathCacheData* pCacheData = reinterpret_cast<const UnitPathCacheData*>(GetScratchBuffer());
+			UpdateNodeCacheData(check, pCacheData->pUnit, this);
 			if (check->m_kCostCacheData.bCanEnterTerrainIntermediate && check->m_kCostCacheData.bCanEnterTerritoryIntermediate)
 				return true;
+		}
 	}
 
 	return false;
@@ -2959,8 +3108,9 @@ bool CvTwoLayerPathFinder::AddStopNodeIfRequired(const CvAStarNode* current, con
 	}
 
 	bool bAirlift = current->m_kCostCacheData.bCanAirliftFromPlotCity || current->m_kCostCacheData.bCanAirliftFromPlotImprovement;
+	bool bSealift = current->m_kCostCacheData.bCanSealiftFromPlotCity;
 
-	if (bBlockAhead || bTempPlotAhead || bAttrition || bAirlift)
+	if (bBlockAhead || bTempPlotAhead || bAttrition || bAirlift || bSealift)
 	{
 		CvPlot* pToPlot = GC.getMap().plot(current->m_iX, current->m_iY);
 		int iEndTurnCost = PathEndTurnCost(pToPlot, current->m_kCostCacheData, pUnitDataCache, current->m_iTurns, GetData().iFlags);
@@ -2968,7 +3118,6 @@ bool CvTwoLayerPathFinder::AddStopNodeIfRequired(const CvAStarNode* current, con
 			return false;
 
 		CvAStarNode* pStopNode = GetPartialMoveNode(current->m_iX, current->m_iY);
-		UpdateNodeCacheData( pStopNode,pUnitDataCache->pUnit,this );
 
 		//assume a stop here
 		//cost is the same plus a little bit to encourage going the full distance when in doubt
@@ -2985,6 +3134,7 @@ bool CvTwoLayerPathFinder::AddStopNodeIfRequired(const CvAStarNode* current, con
 		//we sort the nodes by total cost!
 		pStopNode->m_iTotalCost = pStopNode->m_iKnownCost*giKnownCostWeight + pStopNode->m_iHeuristicCost*giHeuristicCostWeight;
 		pStopNode->m_pParent = current->m_pParent;
+		//this also copies the end turn danger, which is fine because it's the same plot
 		pStopNode->m_kCostCacheData = current->m_kCostCacheData;
 		pStopNode->m_bIsStopNode = true;
 		
@@ -3094,7 +3244,7 @@ bool CvStepFinder::Configure(const SPathFinderUserData& config)
 		m_iBasicPlotCost = PATH_BASE_COST;
 		break;
 	case PT_TRADE_LAND:
-		SetFunctionPointers(NULL, StepHeuristic, TradePathLandCost, TradePathLandValid, NULL, TradePathInitialize, TradePathUninitialize);
+		SetFunctionPointers(NULL, StepHeuristicTradeLand, TradePathLandCost, TradePathLandValid, NULL, TradePathInitialize, TradePathUninitialize);
 		m_iBasicPlotCost = PATH_BASE_COST;
 		break;
 	case PT_BUILD_ROUTE:
@@ -3245,7 +3395,7 @@ int CvPathFinder::GetPathLengthInTurns(const CvPlot * pStartPlot, const CvPlot *
 
 //	--------------------------------------------------------------------------------
 /// get all plots which can be reached in a certain amount of turns
-ReachablePlots CvPathFinder::GetPlotsInReach(int iXstart, int iYstart, const SPathFinderUserData& data)
+ReachablePlots CvPathFinder::GetPlotsInReach(int iXstart, int iYstart, const SPathFinderUserData& data, bool bCreateIndex)
 {
 	//make sure we don't call this from dll and lua at the same time
 	bool bHadLock = gDLL->HasGameCoreLock();
@@ -3290,16 +3440,17 @@ ReachablePlots CvPathFinder::GetPlotsInReach(int iXstart, int iYstart, const SPa
 	if(!bHadLock)
 		gDLL->ReleaseGameCoreLock();
 
-	plots.createIndex();
+	if (bCreateIndex)
+		plots.createIndex();
 	return plots;
 }
 
-ReachablePlots CvPathFinder::GetPlotsInReach(const CvPlot * pStartPlot, const SPathFinderUserData & data)
+ReachablePlots CvPathFinder::GetPlotsInReach(const CvPlot * pStartPlot, const SPathFinderUserData & data, bool bCreateIndex)
 {
 	if (!pStartPlot)
 		return ReachablePlots();
 
-	return GetPlotsInReach(pStartPlot->getX(),pStartPlot->getY(),data);
+	return GetPlotsInReach(pStartPlot->getX(),pStartPlot->getY(),data,bCreateIndex);
 }
 
 map<int,SPath> CvPathFinder::GetMultiplePaths(const CvPlot* pStartPlot, vector<CvPlot*> vDestPlots, const SPathFinderUserData& data)
@@ -3380,61 +3531,6 @@ map<int,SPath> CvPathFinder::GetMultiplePaths(const CvPlot* pStartPlot, vector<C
 	return result;
 }
 
-//	--------------------------------------------------------------------------------
-/// Get the plot X from the end of the step path
-CvPlot* PathHelpers::GetXPlotsFromEnd(const SPath& path, int iPlotsFromEnd, bool bLeaveEnemyTerritory)
-{
-	CvPlot* currentPlot = NULL;
-	PlayerTypes eEnemy = path.sConfig.eEnemy;
-
-	int iPathLen = path.vPlots.size();
-	int iIndex = iPathLen-iPlotsFromEnd;
-	while (iIndex>=0)
-	{
-		currentPlot = path.get(iIndex);
-	
-		// Was an enemy specified and we don't want this plot to be in enemy territory?
-		if (bLeaveEnemyTerritory && eEnemy != NO_PLAYER && currentPlot->getOwner() == eEnemy)
-			iIndex--;
-		else
-			break;
-	}
-
-	return currentPlot;
-}
-
-//	--------------------------------------------------------------------------------
-int PathHelpers::CountPlotsOwnedByXInPath(const SPath& path, PlayerTypes ePlayer)
-{
-	int iCount = 0;
-	for (int i=0; i<path.length(); i++)
-	{
-		CvPlot* currentPlot = path.get(i);
-
-		// Check and see if this plot has the right owner
-		if(currentPlot->getOwner() == ePlayer)
-			iCount++;
-	}
-
-	return iCount;
-}
-
-
-//	--------------------------------------------------------------------------------
-int PathHelpers::CountPlotsOwnedAnyoneInPath(const SPath& path, PlayerTypes eExceptPlayer)
-{
-	int iCount = 0;
-	for (int i=0; i<path.length(); i++)
-	{
-		CvPlot* currentPlot = path.get(i);
-
-		// Check and see if this plot has an owner that isn't us.
-		if(currentPlot->getOwner() != eExceptPlayer && currentPlot->getOwner() != NO_PLAYER)
-			iCount++;
-	}
-
-	return iCount;
-}
 
 //	--------------------------------------------------------------------------------
 /// Retrieve first node of path
@@ -3468,6 +3564,35 @@ CvPlot* PathHelpers::GetPathEndFirstTurnPlot(const SPath& path)
 
 	//empty path ...
 	return NULL;
+}
+
+/// Turn count and movement points of a path node, packed into the single number the path preview gets
+int PathHelpers::GetUITurnNumber(const CvUnit* pUnit, const SPathNode& node)
+{
+	if (MOD_UI_DISPLAY_PRECISE_MOVEMENT_POINTS)
+	{
+		// We can only pass a single integer to the UI - but we want to fit in turn count and remaining moves
+		// Also for some reason it cannot be larger than 36000
+		// So use 600 as the scaler, this means we can handle up to 60 turns and 599 movement points
+		// Also it's a multiple of 60 so there will be no rounding
+		int iMultiplier = GD_INT_GET(MOVE_DENOMINATOR) * 10;
+		int iRemaining = (int)node.moves;
+		return node.turns * iMultiplier + iRemaining;
+	}
+
+	// Structure of the turn number:
+	// ones digit: the remaining movement points of the unit (rounded up if not an integer)
+	// tens digit: the total movement points of the unit
+	// all higher digits: the number of turns to reach the plot
+	CvPlot* pPlot = GC.getMap().plotUnchecked(node.x, node.y);
+	int iTurnNumber = node.turns * 100;
+	iTurnNumber += 10 * (min(pUnit->baseMoves(pPlot->needsEmbarkation(pUnit)), 9));
+	if (node.moves>0)
+		iTurnNumber += min(((int)node.moves-1)/GD_INT_GET(MOVE_DENOMINATOR)+1, 9); //movement points left
+	if (node.stopnode)
+		iTurnNumber *= -1;
+
+	return iTurnNumber;
 }
 
 //	---------------------------------------------------------------------------
@@ -3611,8 +3736,41 @@ void TradePathUninitialize(const SPathFinderUserData&, CvAStar*)
 }
 
 // --------------------------------------------------------------------------------
+// Use the same yield discount for land costs and cached search validation.
+static int TradeYieldDiscount(const CvPlot* pToPlot, PlayerTypes ePlayer)
+{
+	// extra yields on a plot when a trade route passes over it
+	int iExtraYieldDiscount = 0;
+	if (ePlayer == pToPlot->getOwner())
+	{
+		if (pToPlot->isCity())
+		{
+			for (int iYield = 0; iYield < NUM_YIELD_TYPES; iYield++)
+			{
+				if (pToPlot->getPlotCity()->GetYieldFromPassingTR((YieldTypes)iYield) > 0)
+				{
+					iExtraYieldDiscount += pToPlot->getPlotCity()->GetYieldFromPassingTR((YieldTypes)iYield);
+					break;
+				}
+			}
+		}
+
+		// see CvPlot::calculateImprovementYield
+		if (pToPlot->getImprovementType() != NO_IMPROVEMENT)
+		{
+			RouteTypes eRouteTypeForImprovement = (GET_PLAYER(ePlayer).GetCurrentEra() >= 4) ? ROUTE_RAILROAD : ROUTE_ROAD;
+			for (int iYield = 0; iYield < NUM_YIELD_TYPES; iYield++)
+			{
+				iExtraYieldDiscount += GC.getImprovementInfo(pToPlot->getImprovementType())->GetRouteYieldChanges(eRouteTypeForImprovement, iYield);
+			}
+		}
+	}
+	return min(20, iExtraYieldDiscount);
+}
+
 // need to be very careful here - trade distance is used in lots of places
 // what's more, there is a maximum trade distance and cities might appear unreachable
+// when adding discounts, make sure StepHeuristicTradeLand returns the lowest possible cost per step, otherwise the heuristic is inadmissible and paths can be missed
 // --------------------------------------------------------------------------------
 int TradePathLandCost(const CvAStarNode* parent, const CvAStarNode* node, const SPathFinderUserData&, CvAStar* finder)
 {
@@ -3649,33 +3807,7 @@ int TradePathLandCost(const CvAStarNode* parent, const CvAStarNode* node, const 
 	else if (pToPlot->isCity())
 		bIgnoreTerrain = true;
 
-	// extra yields on a plot when a trade route passes over it
-	int iExtraYieldDiscount = 0;
-	if (finder->GetData().ePlayer == pToPlot->getOwner())
-	{
-		if (pToPlot->isCity())
-		{
-			for (int iYield = 0; iYield < NUM_YIELD_TYPES; iYield++)
-			{
-				if (pToPlot->getPlotCity()->GetYieldFromPassingTR((YieldTypes)iYield) > 0)
-				{
-					iExtraYieldDiscount += pToPlot->getPlotCity()->GetYieldFromPassingTR((YieldTypes)iYield);
-					break;
-				}
-			}
-		}
-
-		// see CvPlot::calculateImprovementYield
-		if (pToPlot->getImprovementType() != NO_IMPROVEMENT)
-		{
-			RouteTypes eRouteTypeForImprovement = (GET_PLAYER(finder->GetData().ePlayer).GetCurrentEra() >= 4) ? ROUTE_RAILROAD : ROUTE_ROAD;
-			for (int iYield = 0; iYield < NUM_YIELD_TYPES; iYield++)
-			{
-				iExtraYieldDiscount += GC.getImprovementInfo(pToPlot->getImprovementType())->GetRouteYieldChanges(eRouteTypeForImprovement, iYield);
-			}
-		}
-	}
-	iRouteDiscountTimes120 += min(20, iExtraYieldDiscount);
+	iRouteDiscountTimes120 += TradeYieldDiscount(pToPlot, finder->GetData().ePlayer);
 
 	if (iRouteDiscountTimes120 > 0)
 		bIgnoreTerrain = true;
@@ -3823,6 +3955,245 @@ int TradePathWaterValid(const CvAStarNode* parent, const CvAStarNode* node, cons
 	}
 
 	return FALSE;
+}
+
+// Adapted from VP64 TR3/TR4. Store the exact inputs to the trade callbacks.
+// A water step depends on revelation, ice, depth, canals and enemy coastal cities.
+static unsigned long long PlotSigWater(const CvPlot* p, PlayerTypes ePlayer, TeamTypes eTeam)
+{
+	if (!p->isRevealed(eTeam))
+		return 0;
+	const bool bWater = p->isWater();
+	const bool bCity = p->isCity();
+	const bool bOwned = p->isOwned();
+	const bool bCoastalPred = p->isCoastalCityOrPassableImprovement(ePlayer, false, false);
+	const TeamTypes ePlotTeam = p->getTeam();
+	const bool bEnemyCoastal = bOwned && bCoastalPred && ePlotTeam != NO_TEAM && GET_TEAM(eTeam).isAtWar(ePlotTeam);
+	unsigned long long bits = 1;
+	bits |= (unsigned long long)((p->isIce() && !bOwned) ? 1 : 0) << 1;
+	bits |= (unsigned long long)(p->isDeepWater() ? 1 : 0) << 2;
+	bits |= (unsigned long long)(p->isShallowWater() ? 1 : 0) << 3;
+	bits |= (unsigned long long)(bWater ? 1 : 0) << 4;
+	bits |= (unsigned long long)(bCoastalPred ? 1 : 0) << 5;
+	bits |= (unsigned long long)(bEnemyCoastal ? 1 : 0) << 6;
+	bits |= (unsigned long long)(bCity ? 1 : 0) << 7;
+	if (!bWater && !bCity)
+		bits |= (unsigned long long)(p->IsImprovementPassable() ? 1 : 0) << 8;
+	return bits;
+}
+
+// Include both ends of a land step: terrain, roads, ownership, rivers and passing yields.
+static unsigned long long PlotSigLand(const CvPlot* p, PlayerTypes ePlayer, TeamTypes eTeam)
+{
+	if (!p->isRevealed(eTeam))
+		return 0;
+	const bool bCity = p->isCity();
+	unsigned long long bits = 1;
+	bits |= (unsigned long long)(bCity ? 1 : 0) << 1;
+	if (!bCity)
+	{
+		const bool bWater = p->isWater();
+		bits |= (unsigned long long)(bWater ? 1 : 0) << 2;
+		if (!bWater)
+		{
+			const bool bCamp = p->getRevealedImprovementType(eTeam) == (ImprovementTypes)GD_INT_GET(BARBARIAN_CAMP_IMPROVEMENT);
+			bits |= (unsigned long long)(bCamp ? 1 : 0) << 3;
+			if (!bCamp)
+				bits |= (unsigned long long)(p->isValidMovePlot(ePlayer, false) ? 1 : 0) << 4;
+		}
+	}
+	else
+	{
+		const TeamTypes ePlotTeam = p->getTeam();
+		const bool bEnemyCity = p->isOwned() && ePlotTeam != NO_TEAM && GET_TEAM(eTeam).isAtWar(ePlotTeam);
+		bits |= (unsigned long long)(bEnemyCity ? 1 : 0) << 5;
+	}
+	const RouteTypes eRoute = p->getRouteType();
+	const int iRouteCat = (eRoute == ROUTE_RAILROAD) ? 3 : (eRoute == ROUTE_ROAD) ? 2 : p->isRoute() ? 1 : 0;
+	bits |= (unsigned long long)iRouteCat << 6;
+	const FeatureTypes eFeature = p->getFeatureType();
+	const TerrainTypes eTerrain = p->getTerrainType();
+	const bool bWoodland = (eFeature == FEATURE_FOREST || eFeature == FEATURE_JUNGLE);
+	const bool bPenalty = (eTerrain == TERRAIN_DESERT || eTerrain == TERRAIN_SNOW || eFeature == FEATURE_FOREST || eFeature == FEATURE_JUNGLE || eFeature == FEATURE_MARSH) &&
+		eFeature != FEATURE_FLOOD_PLAINS && eFeature != FEATURE_OASIS;
+	bits |= (unsigned long long)(bWoodland ? 1 : 0) << 8;
+	bits |= (unsigned long long)(bPenalty ? 1 : 0) << 9;
+	bits |= (unsigned long long)(p->isFlatlands() ? 1 : 0) << 10;
+	// the woodland bonus reads the plot's team only with the trait, without the alternate trait, on forest and jungle
+	CvPlayer& kPlayer = GET_PLAYER(ePlayer);
+	CvPlayerTraits* pTraits = kPlayer.GetPlayerTraits();
+	if (bWoodland && pTraits && pTraits->IsWoodlandMovementBonus() && !MOD_BALANCE_ALTERNATE_IROQUOIS_TRAIT)
+		bits |= (unsigned long long)((p->getTeam() == kPlayer.getTeam()) ? 2 : 1) << 11;
+	for (int i = 0; i < NUM_DIRECTION_TYPES; ++i)
+	{
+		if (p->IsRiverSide((DirectionTypes)i))
+			bits |= 1ULL << (13 + i);
+		if (p->isRiverCrossing((DirectionTypes)i))
+			bits |= 1ULL << (19 + i);
+	}
+	return bits | ((unsigned long long)(unsigned int)TradeYieldDiscount(p, ePlayer) << 32);
+}
+
+// Only the abilities read by TradePathInitialize and its cost and validity callbacks matter.
+static unsigned int TradeAbilities(CvPlayer& player)
+{
+	CvPlayerTraits* traits = player.GetPlayerTraits();
+	unsigned int abilities = (unsigned int)player.getTeam() << 8 | (unsigned int)player.GetID() << 16;
+	if (player.CanCrossOcean()) abilities |= 1;
+	if (player.CanCrossMountain()) abilities |= 2;
+	if (traits && traits->IsRiverTradeRoad()) abilities |= 4;
+	if (traits && traits->IsWoodlandMovementBonus()) abilities |= 8;
+	return abilities;
+}
+
+// Include the result nodes and an allowance for the map links.
+size_t CvStepFinder::TradeSearch::bytes() const
+{
+	size_t total = sizeof(TradeSearch) + 64 + (plots.capacity() + destinations.capacity()) * sizeof(int)
+		+ inputs.capacity() * sizeof(unsigned long long);
+	for (map<int, SPath>::const_iterator it = paths.begin(); it != paths.end(); ++it)
+		total += sizeof(SPath) + 64 + it->second.vPlots.capacity() * sizeof(SPathNode);
+	return total;
+}
+
+// No entry can survive a change of map, even for another map of the same size.
+void CvStepFinder::DeInit()
+{
+	m_tradeSearches.clear();
+	m_tradeSearchBytes = 0;
+	CvAStar::DeInit();
+}
+
+// Only UpdateTradePathCache uses this entry point. Other callers may have different flags or destinations.
+map<int, SPath> CvStepFinder::GetTradePaths(const CvPlot* origin, const vector<CvPlot*>& destinations, const SPathFinderUserData& data)
+{
+	if (!CvGame::IsGameCoreUpdate() || !origin || data.iFlags || data.ePlayer == NO_PLAYER ||
+		data.iMaxTurns != INT_MAX || data.iMinMovesLeft != 0 ||
+		(data.ePath != PT_TRADE_LAND && data.ePath != PT_TRADE_WATER) ||
+		!origin->isRevealed(GET_PLAYER(data.ePlayer).getTeam()))
+		return GetMultiplePaths(origin, destinations, data);
+
+	const bool hadLock = gDLL->HasGameCoreLock();
+	if (!hadLock)
+		gDLL->GetGameCoreLock();
+
+	CvMap& world = GC.getMap();
+	CvPlayer& player = GET_PLAYER(data.ePlayer);
+	const TeamTypes team = player.getTeam();
+	const unsigned int abilities = TradeAbilities(player);
+	const pair<int, PathType> key(origin->GetPlotIndex(), data.ePath);
+	unsigned long long (*signature)(const CvPlot*, PlayerTypes, TeamTypes) =
+		data.ePath == PT_TRADE_LAND ? PlotSigLand : PlotSigWater;
+	vector<int> cities;
+	cities.reserve(destinations.size());
+	for (size_t i = 0; i < destinations.size(); ++i)
+		cities.push_back(destinations[i]->GetPlotIndex());
+	std::sort(cities.begin(), cities.end());
+
+	TradeSearches::iterator old = m_tradeSearches.find(key);
+	if (old != m_tradeSearches.end())
+	{
+		const TradeSearch& search = old->second;
+		bool same = search.range == data.iMaxNormalizedDistance && search.abilities == abilities && search.destinations == cities;
+		for (size_t i = 0; same && i < search.plots.size(); ++i)
+			same = search.inputs[i] == signature(world.plotByIndexUnchecked(search.plots[i]), data.ePlayer, team);
+		if (same)
+		{
+			map<int, SPath> result = search.paths;
+			for (map<int, SPath>::iterator it = result.begin(); it != result.end(); ++it)
+			{
+				it->second.iTurnSliceGenerated = GC.getGame().getTurnSlice();
+				it->second.sConfig = data;
+			}
+#if defined(VPDEBUG)
+			// Compare the full route too. SPath equality only checks totals and length.
+			const map<int, SPath> fresh = GetMultiplePaths(origin, destinations, data);
+			ASSERT(result.size() == fresh.size(), "Trade search changed its reachable cities");
+			for (map<int, SPath>::const_iterator it = fresh.begin(); it != fresh.end(); ++it)
+			{
+				map<int, SPath>::const_iterator cached = result.find(it->first);
+				ASSERT(cached != result.end() && cached->second == it->second && cached->second.vPlots == it->second.vPlots,
+					"Trade search changed its route or cost");
+			}
+#endif
+			if (!hadLock)
+				gDLL->ReleaseGameCoreLock();
+			return result;
+		}
+		m_tradeSearchBytes -= search.bytes();
+		m_tradeSearches.erase(old);
+	}
+
+	map<int, SPath> result = GetMultiplePaths(origin, destinations, data);
+	// Trade searches have no non-adjacent steps. Include rejected neighbors too: a new
+	// road, canal or newly revealed plot on the frontier can open a shorter route.
+	if (!m_closedNodes.empty())
+	{
+		// Every closed node needs at least a plot index and a signature. Avoid building
+		// a cache entry when even this lower bound exceeds the remaining space.
+		const size_t budget = 8 * 1024 * 1024;
+		const size_t perPlot = sizeof(int) + sizeof(unsigned long long);
+		const size_t minimum = sizeof(TradeSearch) + 64 + cities.capacity() * sizeof(int) + m_closedNodes.size() * perPlot;
+		if (minimum > budget - m_tradeSearchBytes)
+		{
+			// Reclaim origins whose cities have disappeared.
+			for (TradeSearches::iterator it = m_tradeSearches.begin(); it != m_tradeSearches.end(); )
+			{
+				TradeSearches::iterator candidate = it++;
+				if (!world.plotByIndexUnchecked(candidate->first.first)->isCity())
+				{
+					m_tradeSearchBytes -= candidate->second.bytes();
+					m_tradeSearches.erase(candidate);
+				}
+			}
+			if (minimum > budget - m_tradeSearchBytes)
+			{
+				if (!hadLock)
+					gDLL->ReleaseGameCoreLock();
+				return result;
+			}
+		}
+
+		vector<int> plots;
+		plots.reserve(m_closedNodes.size());
+		vector<char> seen(world.numPlots(), 0);
+		for (size_t i = 0; i < m_closedNodes.size(); ++i)
+		{
+			const CvAStarNode* node = m_closedNodes[i];
+			for (int j = -1; j < NUM_DIRECTION_TYPES; ++j)
+			{
+				const CvAStarNode* adjacent = j < 0 ? node : node->m_apNeighbors[j];
+				if (!adjacent)
+					continue;
+				const CvPlot* plot = world.plotUnchecked(adjacent->m_iX, adjacent->m_iY);
+				if (seen[plot->GetPlotIndex()])
+					continue;
+				seen[plot->GetPlotIndex()] = 1;
+				plots.push_back(plot->GetPlotIndex());
+			}
+		}
+
+		// Size the retained arrays to the actual frontier before computing signatures.
+		TradeSearch& search = m_tradeSearches[key];
+		search.range = data.iMaxNormalizedDistance;
+		search.abilities = abilities;
+		search.destinations.swap(cities);
+		search.paths = result;
+		search.plots.assign(plots.begin(), plots.end());
+		search.inputs.reserve(plots.size());
+		const size_t bytes = search.bytes();
+		if (bytes <= budget - m_tradeSearchBytes)
+		{
+			for (size_t i = 0; i < plots.size(); ++i)
+				search.inputs.push_back(signature(world.plotByIndexUnchecked(plots[i]), data.ePlayer, team));
+			m_tradeSearchBytes += bytes;
+		}
+		else
+			m_tradeSearches.erase(key);
+	}
+	if (!hadLock)
+		gDLL->ReleaseGameCoreLock();
+	return result;
 }
 
 int ArmyStepCost(const CvAStarNode* parent, const CvAStarNode* node, const SPathFinderUserData&, CvAStar* finder)
@@ -4111,16 +4482,16 @@ SPathFinderUserData::SPathFinderUserData(PlayerTypes _ePlayer, PathType _ePathTy
     : ePath(_ePathType),
       eRoute(NO_ROUTE),
       eBuild(NO_BUILD),
+      eRoutePurpose(NO_ROUTE_PURPOSE),
+      bUseRivers(false),
+      iFlags(0),
       ePlayer(_ePlayer),
       eEnemy(NO_PLAYER),
-      eRoutePurpose(NO_ROUTE_PURPOSE),
       iUnitID(0),
-      iFlags(0),
       iMaxTurns(INT_MAX),
       iMaxNormalizedDistance(INT_MAX),
       iMinMovesLeft(0),
-      iStartMoves(0),
-      bUseRivers(false)
+      iStartMoves(0)
 {
 }
 

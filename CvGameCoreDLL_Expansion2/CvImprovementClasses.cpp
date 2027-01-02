@@ -64,9 +64,6 @@ int CvImprovementResourceInfo::getYieldChange(int i) const
 CvImprovementEntry::CvImprovementEntry(void):
 	m_iGoldMaintenance(0),
 	m_iCultureBombRadius(0),
-	m_iRequiresXAdjacentLand(-1),
-	m_iRequiresXAdjacentWater(-1),
-	m_bNoFollowUp(false),
 #if defined(MOD_GLOBAL_STACKING_RULES)
 	m_iAdditionalUnits(0),
 #endif
@@ -93,8 +90,14 @@ CvImprovementEntry::CvImprovementEntry(void):
 	m_eCreatesFeature(NO_FEATURE),
 	m_bNewOwner(false),
 	m_bOwnerOnly(true),
+	m_iMovesChange(0),
+	m_bRestoreMoves(false),
+	m_bFreeMoveAcross(false),
 	m_iImprovementPillage(NO_IMPROVEMENT),
 	m_iImprovementUpgrade(NO_IMPROVEMENT),
+	m_iRequiresXAdjacentLand(-1),
+	m_iRequiresXAdjacentWater(-1),
+	m_bNoFollowUp(false),
 	m_bAllowsRebaseTo(false),
 	m_bAllowsAirliftFrom(false),
 	m_bAllowsAirliftTo(false),
@@ -125,6 +128,7 @@ CvImprovementEntry::CvImprovementEntry(void):
 	m_bPermanent(false),
 	m_bOutsideBorders(false),
 	m_bInAdjacentFriendly(false),
+	m_bInEnemyTerritory(false),
 	m_bIgnoreOwnership(false),
 	m_bOnlyCityStateTerritory(false),
 	m_bIsEmbassy(false),
@@ -133,9 +137,6 @@ CvImprovementEntry::CvImprovementEntry(void):
 	m_bAdjacentCity(false),
 	m_bAdjacentLake(false),
 	m_iGrantsVision(0),
-	m_iMovesChange(0),
-	m_bRestoreMoves(false),
-	m_bFreeMoveAcross(false),
 	m_bNoTwoAdjacent(false),
 	m_iXSameAdjacentMakesValid(0),
 	m_bAdjacentLuxury(false),
@@ -169,15 +170,6 @@ CvImprovementEntry::CvImprovementEntry(void):
 	m_pbImprovementMakesValid(NULL),
 	m_YieldPerXAdjacentImprovement(),
 	m_YieldPerXAdjacentTerrain(),
-	m_ppiAdjacentTerrainYieldChanges(NULL),
-	m_ppiAdjacentResourceYieldChanges(NULL),
-	m_ppiAdjacentFeatureYieldChanges(NULL),
-	m_ppiFeatureYieldChanges(NULL),
-	m_ppiTechYieldChanges(NULL),
-	m_ppiTechNoFreshWaterYieldChanges(NULL),
-	m_ppiTechFreshWaterYieldChanges(NULL),
-	m_ppiRouteYieldChanges(NULL),
-	m_ppiAccomplishmentYieldChanges(NULL),
 	m_paImprovementResource(NULL),
 	m_eSpawnsAdjacentResource(NO_RESOURCE)
 {
@@ -208,51 +200,10 @@ CvImprovementEntry::~CvImprovementEntry(void)
 	SAFE_DELETE_ARRAY(m_pbImprovementMakesValid);
 	m_YieldPerXAdjacentImprovement.clear();
 	m_YieldPerXAdjacentTerrain.clear();
-	if(m_ppiAdjacentResourceYieldChanges != NULL)
-	{
-		CvDatabaseUtility::SafeDelete2DArray(m_ppiAdjacentResourceYieldChanges);
-	}
-	if(m_ppiAdjacentTerrainYieldChanges != NULL)
-	{
-		CvDatabaseUtility::SafeDelete2DArray(m_ppiAdjacentTerrainYieldChanges);
-	}
-	if(m_ppiAdjacentFeatureYieldChanges != NULL)
-	{
-		CvDatabaseUtility::SafeDelete2DArray(m_ppiAdjacentFeatureYieldChanges);
-	}
-	if (m_ppiFeatureYieldChanges != NULL)
-	{
-		CvDatabaseUtility::SafeDelete2DArray(m_ppiFeatureYieldChanges);
-	}
 
 	if(m_paImprovementResource != NULL)
 	{
 		SAFE_DELETE_ARRAY(m_paImprovementResource); // XXX make sure this isn't leaking memory...
-	}
-
-	if(m_ppiTechYieldChanges != NULL)
-	{
-		CvDatabaseUtility::SafeDelete2DArray(m_ppiTechYieldChanges);
-	}
-
-	if(m_ppiTechNoFreshWaterYieldChanges != NULL)
-	{
-		CvDatabaseUtility::SafeDelete2DArray(m_ppiTechNoFreshWaterYieldChanges);
-	}
-
-	if(m_ppiTechFreshWaterYieldChanges != NULL)
-	{
-		CvDatabaseUtility::SafeDelete2DArray(m_ppiTechFreshWaterYieldChanges);
-	}
-
-	if(m_ppiRouteYieldChanges != NULL)
-	{
-		CvDatabaseUtility::SafeDelete2DArray(m_ppiRouteYieldChanges);
-	}
-
-	if (m_ppiAccomplishmentYieldChanges != NULL)
-	{
-		CvDatabaseUtility::SafeDelete2DArray(m_ppiAccomplishmentYieldChanges);
 	}
 }
 
@@ -315,6 +266,7 @@ bool CvImprovementEntry::CacheResults(Database::Results& kResults, CvDatabaseUti
 	m_iPillageGold = kResults.GetInt("PillageGold");
 	m_bOutsideBorders = kResults.GetBool("OutsideBorders");
 	m_bInAdjacentFriendly = kResults.GetBool("InAdjacentFriendly");
+	m_bInEnemyTerritory = kResults.GetBool("InEnemyTerritory");
 	m_bIgnoreOwnership = kResults.GetBool("IgnoreOwnership");
 	m_bOnlyCityStateTerritory = kResults.GetBool("OnlyCityStateTerritory");
 	m_bIsEmbassy = kResults.GetBool("IsEmbassy");
@@ -605,7 +557,7 @@ bool CvImprovementEntry::CacheResults(Database::Results& kResults, CvDatabaseUti
 
 			const int yield = pResults->GetInt(2);
 
-			m_ppiAdjacentResourceYieldChanges[resource_idx][yield_idx] = yield;
+			m_ppiAdjacentResourceYieldChanges.Set(resource_idx, yield_idx, yield);
 		}
 
 		pResults->Reset();
@@ -635,7 +587,7 @@ bool CvImprovementEntry::CacheResults(Database::Results& kResults, CvDatabaseUti
 
 			const int yield = pResults->GetInt(2);
 
-			m_ppiAdjacentTerrainYieldChanges[terrain_idx][yield_idx] = yield;
+			m_ppiAdjacentTerrainYieldChanges.Set(terrain_idx, yield_idx, yield);
 		}
 
 		pResults->Reset();
@@ -666,7 +618,7 @@ bool CvImprovementEntry::CacheResults(Database::Results& kResults, CvDatabaseUti
 
 			const int yield = pResults->GetInt(2);
 
-			m_ppiAdjacentFeatureYieldChanges[feature_idx][yield_idx] = yield;
+			m_ppiAdjacentFeatureYieldChanges.Set(feature_idx, yield_idx, yield);
 		}
 
 		pResults->Reset();
@@ -697,7 +649,7 @@ bool CvImprovementEntry::CacheResults(Database::Results& kResults, CvDatabaseUti
 
 			const int yield = pResults->GetInt(2);
 
-			m_ppiFeatureYieldChanges[feature_idx][yield_idx] = yield;
+			m_ppiFeatureYieldChanges.Set(feature_idx, yield_idx, yield);
 		}
 
 		pResults->Reset();
@@ -729,7 +681,7 @@ bool CvImprovementEntry::CacheResults(Database::Results& kResults, CvDatabaseUti
 
 			const int yield = pResults->GetInt(2);
 
-			m_ppiTechYieldChanges[tech_idx][yield_idx] = yield;
+			m_ppiTechYieldChanges.Set(tech_idx, yield_idx, yield);
 		}
 	}
 
@@ -756,7 +708,7 @@ bool CvImprovementEntry::CacheResults(Database::Results& kResults, CvDatabaseUti
 
 			const int yield = pResults->GetInt(2);
 
-			m_ppiTechNoFreshWaterYieldChanges[tech_idx][yield_idx] = yield;
+			m_ppiTechNoFreshWaterYieldChanges.Set(tech_idx, yield_idx, yield);
 		}
 
 		pResults->Reset();
@@ -786,7 +738,7 @@ bool CvImprovementEntry::CacheResults(Database::Results& kResults, CvDatabaseUti
 
 			const int yield = pResults->GetInt(2);
 
-			m_ppiTechFreshWaterYieldChanges[tech_idx][yield_idx] = yield;
+			m_ppiTechFreshWaterYieldChanges.Set(tech_idx, yield_idx, yield);
 		}
 
 		pResults->Reset();
@@ -817,7 +769,7 @@ bool CvImprovementEntry::CacheResults(Database::Results& kResults, CvDatabaseUti
 
 			const int yield = pResults->GetInt(2);
 
-			m_ppiRouteYieldChanges[route_idx][yield_idx] = yield;
+			m_ppiRouteYieldChanges.Set(route_idx, yield_idx, yield);
 		}
 
 		pResults->Reset();
@@ -848,7 +800,7 @@ bool CvImprovementEntry::CacheResults(Database::Results& kResults, CvDatabaseUti
 
 			const int yield = pResults->GetInt(2);
 
-			m_ppiAccomplishmentYieldChanges[accomplishment_idx][yield_idx] = yield;
+			m_ppiAccomplishmentYieldChanges.Set(accomplishment_idx, yield_idx, yield);
 		}
 
 		pResults->Reset();
@@ -1359,6 +1311,12 @@ bool CvImprovementEntry::IsInAdjacentFriendly() const
 	return m_bInAdjacentFriendly;
 }
 
+/// Can this improvement be built in territory owned by other players?
+bool CvImprovementEntry::IsInEnemyTerritory() const
+{
+	return m_bInEnemyTerritory;
+}
+
 bool CvImprovementEntry::IsCreatedByGreatPerson() const
 {
 	return m_bCreatedByGreatPerson;
@@ -1592,7 +1550,7 @@ int CvImprovementEntry::GetAdjacentResourceYieldChanges(int i, int j) const
 	return m_ppiAdjacentResourceYieldChanges[i][j];
 }
 
-int* CvImprovementEntry::GetAdjacentResourceYieldChangesArray(int i)
+const int* CvImprovementEntry::GetAdjacentResourceYieldChangesArray(int i)
 {
 	return m_ppiAdjacentResourceYieldChanges[i];
 }
@@ -1607,7 +1565,7 @@ int CvImprovementEntry::GetAdjacentTerrainYieldChanges(int i, int j) const
 	return m_ppiAdjacentTerrainYieldChanges[i][j];
 }
 
-int* CvImprovementEntry::GetAdjacentTerrainYieldChangesArray(int i)
+const int* CvImprovementEntry::GetAdjacentTerrainYieldChangesArray(int i)
 {
 	return m_ppiAdjacentTerrainYieldChanges[i];
 }
@@ -1622,7 +1580,7 @@ int CvImprovementEntry::GetAdjacentFeatureYieldChanges(int i, int j) const
 	return m_ppiAdjacentFeatureYieldChanges[i][j];
 }
 
-int* CvImprovementEntry::GetAdjacentFeatureYieldChangesArray(int i)
+const int* CvImprovementEntry::GetAdjacentFeatureYieldChangesArray(int i)
 {
 	return m_ppiAdjacentFeatureYieldChanges[i];
 }
@@ -1635,7 +1593,7 @@ int CvImprovementEntry::GetFeatureYieldChanges(int i, int j) const
 	PRECONDITION(j > -1, "Index out of bounds");
 	return m_ppiFeatureYieldChanges[i][j];
 }
-int* CvImprovementEntry::GetFeatureYieldChangesArray(int i)
+const int* CvImprovementEntry::GetFeatureYieldChangesArray(int i)
 {
 	return m_ppiFeatureYieldChanges[i];
 }
@@ -1650,7 +1608,7 @@ int CvImprovementEntry::GetTechYieldChanges(int i, int j) const
 	return m_ppiTechYieldChanges[i][j];
 }
 
-int* CvImprovementEntry::GetTechYieldChangesArray(int i)
+const int* CvImprovementEntry::GetTechYieldChangesArray(int i)
 {
 	return m_ppiTechYieldChanges[i];
 }
@@ -1665,7 +1623,7 @@ int CvImprovementEntry::GetTechNoFreshWaterYieldChanges(int i, int j) const
 	return m_ppiTechNoFreshWaterYieldChanges[i][j];
 }
 
-int* CvImprovementEntry::GetTechNoFreshWaterYieldChangesArray(int i)
+const int* CvImprovementEntry::GetTechNoFreshWaterYieldChangesArray(int i)
 {
 	return m_ppiTechNoFreshWaterYieldChanges[i];
 }
@@ -1680,7 +1638,7 @@ int CvImprovementEntry::GetTechFreshWaterYieldChanges(int i, int j) const
 	return m_ppiTechFreshWaterYieldChanges[i][j];
 }
 
-int* CvImprovementEntry::GetTechFreshWaterYieldChangesArray(int i)
+const int* CvImprovementEntry::GetTechFreshWaterYieldChangesArray(int i)
 {
 	return m_ppiTechFreshWaterYieldChanges[i];
 }
@@ -1695,7 +1653,7 @@ int CvImprovementEntry::GetRouteYieldChanges(int i, int j) const
 	return m_ppiRouteYieldChanges[i][j];
 }
 
-int* CvImprovementEntry::GetRouteYieldChangesArray(int i)				// For Moose - CvWidgetData XXX
+const int* CvImprovementEntry::GetRouteYieldChangesArray(int i)				// For Moose - CvWidgetData XXX
 {
 	return m_ppiRouteYieldChanges[i];
 }
@@ -1710,7 +1668,7 @@ int CvImprovementEntry::GetAccomplishmentYieldChanges(int i, int j) const
 	return m_ppiAccomplishmentYieldChanges[i][j];
 }
 
-int* CvImprovementEntry::GetAccomplishmentYieldChangesArray(int i)				// For Moose - CvWidgetData XXX
+const int* CvImprovementEntry::GetAccomplishmentYieldChangesArray(int i)				// For Moose - CvWidgetData XXX
 {
 	return m_ppiAccomplishmentYieldChanges[i];
 }

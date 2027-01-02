@@ -12,7 +12,7 @@ local MOVE_DENOMINATOR = GameDefines.MOVE_DENOMINATOR;
 -------------------------------------------------
 --- @param node PathNode
 --- @param bShowRemainingMoves boolean
-local function BuildNode(node, bShowRemainingMoves, bAirlift, bChangePort)
+local function BuildNode(node, bShowRemainingMoves, bAirlift, bSealift, bChangePort)
 	local instance = instanceManager:GetInstance();
 
 	local bIsStopNode = false
@@ -46,6 +46,8 @@ local function BuildNode(node, bShowRemainingMoves, bAirlift, bChangePort)
 
 		if bAirlift then
 			instance.RemainingMoves:LocalizeAndSetText("TXT_KEY_PATHFINDING_AIRLIFT");
+		elseif bSealift then
+			instance.RemainingMoves:LocalizeAndSetText("TXT_KEY_PATHFINDING_SEALIFT");
 		elseif bChangePort then
 			instance.RemainingMoves:LocalizeAndSetText("TXT_KEY_PATHFINDING_CHANGE_PORT");
 		elseif iMoves == 0 then
@@ -80,13 +82,94 @@ local function BuildNode(node, bShowRemainingMoves, bAirlift, bChangePort)
 end
 
 -------------------------------------------------
+--- helpers to use below
+-------------------------------------------------
+--- maybe this exists already?
+function GetAdjacentCity(plot)
+    -- Check the plot itself first
+    local city = plot:GetPlotCity()
+    if city then
+        return city
+    end
+
+    -- Check surrounding plots (radius 1)
+    for direction = 0, DirectionTypes.NUM_DIRECTION_TYPES - 1 do
+        local adjPlot = Map.PlotDirection(plot:GetX(), plot:GetY(), direction)
+        if adjPlot then
+            local adjCity = adjPlot:GetPlotCity()
+            if adjCity then
+                return adjCity
+            end
+        end
+    end
+
+    return nil
+end
+
+--- airlift might not come just from airport in future
+local tAirliftBuildings = {}
+for building in GameInfo.Buildings() do
+    if building.Airlift == 1 then
+        table.insert(tAirliftBuildings, building.ID)
+    end
+end
+
+function CityHasAirlift(city)
+    if not city then return false end
+    for _, id in ipairs(tAirliftBuildings) do
+        if city:IsHasBuilding(id) then
+            return true
+        end
+    end
+    return false
+end
+
+-- The game sends at most this many path nodes to the UI; the path finder's path can be longer
+local MAX_UI_PATH_NODES = 64;
+
+--- Returns tPath with the nodes past the UI limit added from the selected unit's own path, or tPath itself
+--- @param tPath PathNode[]
+--- @param pUnit Unit
+--- @return PathNode[]
+local function CompletePath(tPath, pUnit)
+	local nNodes = #tPath;
+	if nNodes ~= MAX_UI_PATH_NODES then
+		return tPath;
+	end
+	local pTargetPlot = Map.GetPlot(UI.GetMouseOverHex());
+	if not pTargetPlot then
+		return tPath;
+	end
+	local tFullPath = pUnit:GeneratePath(pTargetPlot, 999);
+	-- Only continue the game's path from a node where the unit's own path is in the same state (plot, turns, moves)
+	local kLastNode = tPath[nNodes];
+	local kSameNode = tFullPath[nNodes];
+	if #tFullPath <= nNodes or kSameNode.X ~= kLastNode.x or kSameNode.Y ~= kLastNode.y or kSameNode.UITurn ~= kLastNode.turn then
+		return tPath;
+	end
+
+	local tCompletePath = {};
+	for i = 1, nNodes do
+		tCompletePath[i] = tPath[i];
+	end
+	for i = nNodes + 1, #tFullPath do
+		local kNode = tFullPath[i];
+		tCompletePath[i] = {x = kNode.X, y = kNode.Y, turn = kNode.UITurn};
+	end
+	return tCompletePath;
+end
+
 --- @param tPath PathNode[]
 Events.UIPathFinderUpdate.Add(function (tPath)
 	instanceManager:ResetInstances();
 
 	local pSelectedUnit = UI.GetHeadSelectedUnit()
+	if pSelectedUnit then
+		tPath = CompletePath(tPath, pSelectedUnit);
+	end
 
 	local tAirlift = {};
+	local tSealift = {};
 	local tChangePort = {};
 	if pSelectedUnit then
 		local bIsLand = pSelectedUnit:GetDomainType() == DomainTypes.DOMAIN_LAND;
@@ -96,8 +179,17 @@ Events.UIPathFinderUpdate.Add(function (tPath)
 			local nodeB = tPath[i + 1];
 			if Map.PlotDistance(nodeA.x, nodeA.y, nodeB.x, nodeB.y) > 1 then
 				if bIsLand then
-					tAirlift[i]     = true;
-					tAirlift[i + 1] = true;
+						local plotA = Map.GetPlot(nodeA.x, nodeA.y)
+						local plotB = Map.GetPlot(nodeB.x, nodeB.y)
+						local cityA = GetAdjacentCity(plotA)
+						local cityB = GetAdjacentCity(plotB)
+						if CityHasAirlift(cityA) and CityHasAirlift(cityB) then
+							tAirlift[i]     = true;
+							tAirlift[i + 1] = true;
+						else
+							tSealift[i]     = true;
+							tSealift[i + 1] = true;
+						end
 				elseif bIsSea then
 					tChangePort[i]     = true;
 					tChangePort[i + 1] = true;
@@ -108,7 +200,7 @@ Events.UIPathFinderUpdate.Add(function (tPath)
 
 	for i = #tPath, 1, -1 do
 		local node = tPath[i]
-		BuildNode(node, i == #tPath, tAirlift[i] or false, tChangePort[i] or false);
+		BuildNode(node, i == #tPath, tAirlift[i] or false, tSealift[i] or false, tChangePort[i] or false);
 	end
 
 end);

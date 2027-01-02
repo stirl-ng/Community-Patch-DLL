@@ -2,8 +2,8 @@
 ; SEE THE DOCUMENTATION FOR DETAILS ON CREATING INNO SETUP SCRIPT FILES!
 
 #define MyAppName "Vox Populi"
-#define MyAppVersion "5.2.7"
-#define MyAppPublisher "Community Patch Project Team"
+#define MyAppVersion "5.5.1"
+#define MyAppPublisher "Vox Populi Team"
 #define MyAppURL "http://forums.civfanatics.com/showthread.php?t=528034"
 
 [Setup]
@@ -23,7 +23,7 @@ VersionInfoCompany={#MyAppPublisher}
 VersionInfoDescription={#MyAppName}
 VersionInfoProductName={#MyAppName}
 VersionInfoProductVersion={#MyAppVersion}
-VersionInfoCopyright=2025
+VersionInfoCopyright=2026
 OutputBaseFilename={#MyAppName} ({#MyAppVersion})
 DefaultDirName={userdocs}\My Games\Sid Meier's Civilization 5\
 LicenseFile=License.rtf
@@ -50,6 +50,7 @@ Source: "Build\(3b) 43 Civs Community Patch\(3b) 43 Civs Community Patch (v 1).m
 Source: "Build\(3b) 43 Civs Community Patch\AdvancedSetup.lua"; DestDir: "{app}\MODS\(3b) 43 Civs Community Patch\"; DestName: "AdvancedSetup.lua"; Flags: ignoreversion; Components: Civ43CPOnly Civ43EUI Civ43NoEUI
 Source: "Build\(3b) 43 Civs Community Patch\CvGameCore_Expansion2.dll"; DestDir: "{app}\MODS\(1) Community Patch\"; DestName: "CvGameCore_Expansion2.dll"; Flags: ignoreversion; Components: Civ43CPOnly Civ43EUI Civ43NoEUI
 Source: "Build\(4a) Squads for VP\*"; Excludes: "*.civ5proj,*.civ5sln,*.civ5suo"; DestDir: "{app}\MODS\(4a) Squads for VP"; Flags: ignoreversion createallsubdirs recursesubdirs; Components: FullEUI FullNoEUI Civ43EUI Civ43NoEUI
+Source: "Build\(5) Modpack Maker for VP\*"; Excludes: "*.civ5proj,*.civ5sln,*.civ5suo"; DestDir: "{app}\MODS\(5) Modpack Maker for VP"; Flags: ignoreversion; Components: FullEUI FullNoEUI Civ43EUI Civ43NoEUI Core Civ43CPOnly
 Source: "Build\(1) Community Patch\LUA\*"; DestDir: "{app}\MODS\(1) Community Patch\LUA"; Flags: ignoreversion createallsubdirs recursesubdirs; Components: Core Civ43CPOnly FullNoEUI Civ43NoEUI
 Source: "Build\(2) Vox Populi\LUA\*"; DestDir: "{app}\MODS\(2) Vox Populi\LUA"; Flags: ignoreversion createallsubdirs recursesubdirs; Components: FullNoEUI Civ43NoEUI
 Source: "UI_bc1\*"; DestDir: "{code:GetCIVDir}\Assets\DLC\UI_bc1"; Flags: ignoreversion createallsubdirs recursesubdirs; Components: FullEUI Civ43EUI
@@ -93,6 +94,7 @@ Type: filesandordirs; Name: "{userdocs}\My Games\Sid Meier's Civilization 5\MODS
 Type: filesandordirs; Name: "{userdocs}\My Games\Sid Meier's Civilization 5\MODS\(3a) VP - EUI Compatibility Files"
 Type: filesandordirs; Name: "{userdocs}\My Games\Sid Meier's Civilization 5\MODS\(3b) 43 Civs Community Patch"
 Type: filesandordirs; Name: "{userdocs}\My Games\Sid Meier's Civilization 5\MODS\(4a) Squads for VP"
+Type: filesandordirs; Name: "{userdocs}\My Games\Sid Meier's Civilization 5\MODS\(5) Modpack Maker for VP"
 Type: filesandordirs; Name: "{userdocs}\My Games\Sid Meier's Civilization 5\MODS\(2) Community Balance Patch"
 Type: filesandordirs; Name: "{userdocs}\My Games\Sid Meier's Civilization 5\MODS\(2) Community Balance Overhaul"
 Type: filesandordirs; Name: "{userdocs}\My Games\Sid Meier's Civilization 5\MODS\(3) CSD for VP"
@@ -112,6 +114,12 @@ Type: filesandordirs; Name: "{userdocs}\My Games\Sid Meier's Civilization 5\MODS
 Type: filesandordirs; Name: "{userdocs}\My Games\Sid Meier's Civilization 5\MODS\(6c) 43 Civs CP"
 Type: filesandordirs; Name: "{userdocs}\My Games\Sid Meier's Civilization 5\MODS\(7a) Promotion Icons for VP"
 Type: filesandordirs; Name: "{userdocs}\My Games\Sid Meier's Civilization 5\MODS\(7b) UI - Promotion Tree for VP"
+
+[INI]
+; At Terrain Detail "Minimum", the DirectX 11 game takes Terrain64Chunks from this file (Low and higher use 16). With the value
+; the game writes there itself on most current graphics cards, 4096, large maps can use up its texture slots, and textures it
+; creates after that come out black or as the wrong picture. 2048 is the most the DirectX 9 game uses.
+Filename: "{app}\GraphicsSettingsDX11.ini"; Section: "GraphicsDetailSettings"; Key: "Terrain64Chunks"; String: "2048"; Check: Terrain64ChunksAboveCap; Components: FullEUI FullNoEUI Core Civ43CPOnly Civ43NoEUI Civ43EUI
 
 [Code]
 
@@ -152,18 +160,70 @@ begin
   SetPreviousData(PreviousDataKey, 'CIVDir', CIVDirPage.Values[0]);
 end;
  *)
+function IsCIVDir(Dir: String): Boolean;
+begin
+  Result := (Dir <> '') and DirExists(AddBackslash(Dir) + 'Assets\DLC');
+end;
+
+function FindCIVDirInSteamLibraries(): String;
+var
+  SteamDir, Line, Dir: String;
+  Lines: TArrayOfString;
+  I: Integer;
+begin
+  // Steam lists its library folders in steamapps\libraryfolders.vdf, one "path" line each
+  Result := '';
+  if not RegQueryStringValue(HKCU, 'SOFTWARE\Valve\Steam', 'SteamPath', SteamDir) then
+    if not RegQueryStringValue(HKLM32, 'SOFTWARE\Valve\Steam', 'InstallPath', SteamDir) then
+      Exit;
+  StringChangeEx(SteamDir, '/', '\', True);
+  if not LoadStringsFromFile(AddBackslash(SteamDir) + 'steamapps\libraryfolders.vdf', Lines) then
+    Exit;
+  for I := 0 to GetArrayLength(Lines) - 1 do
+  begin
+    Line := Trim(Lines[I]);
+    if CompareText(Copy(Line, 1, 6), '"path"') = 0 then
+    begin
+      Line := Trim(Copy(Line, 7, Length(Line)));
+      if (Length(Line) > 2) and (Line[1] = '"') and (Line[Length(Line)] = '"') then
+      begin
+        Dir := Copy(Line, 2, Length(Line) - 2);
+        StringChangeEx(Dir, '\\', '\', True);
+        Dir := AddBackslash(Dir) + 'steamapps\common\Sid Meier''s Civilization V';
+        if IsCIVDir(Dir) then
+        begin
+          Result := Dir;
+          Exit;
+        end;
+      end;
+    end;
+  end;
+end;
+
+function FindCIVDir(): String;
+var
+  Dir: String;
+begin
+  // The folder the game last ran from, then the default Steam folder, then the other Steam library folders
+  if RegQueryStringValue(HKCU, 'SOFTWARE\Firaxis\Civilization5', 'LastKnownPath', Dir) and IsCIVDir(Dir) then
+    Result := RemoveBackslashUnlessRoot(Dir)
+  else if IsCIVDir(ExpandConstant('{commonpf32}\Steam\steamapps\common\Sid Meier''s Civilization V')) then
+    Result := ExpandConstant('{commonpf32}\Steam\steamapps\common\Sid Meier''s Civilization V')
+  else
+    Result := FindCIVDirInSteamLibraries();
+end;
+
 function NextButtonClick(CurPageID: Integer): Boolean;
 var
   MissingFolders: TStringList;
   BaseDir: string;
 begin
-  // Set default folder if empty. Don't select a default folder if the game isn't installed in the default location
+  // Set default folder if empty. Leave it empty if no Civilization V folder is found
   if CIVDirPage.Values[0] = '' then
-    if DirExists(ExpandConstant('{commonpf}\Steam\steamapps\common\Sid Meier''s Civilization V\Assets\DLC')) then
-      CIVDirPage.Values[0] := ExpandConstant('{reg:HKCU\SOFTWARE\Firaxis\Civilization5,LastKnownPath|{commonpf}\Steam\steamapps\common\Sid Meier''s Civilization V}');
+    CIVDirPage.Values[0] := FindCIVDir();
   Result := not (CurPageID = CIVDirPage.ID) or DirExists(CIVDirPage.Values[0] + '\Assets\DLC');
   if Result = False then
-    MsgBox('You did not provide the correct path to the Civ 5 folder. To locate the folder, right-click on Civilization V in Steam and select "Show local files".', mbInformation, MB_OK)
+    SuppressibleMsgBox('You did not provide the correct path to the Civ 5 folder. To locate the folder, right-click on Civilization V in Steam and select "Show local files".', mbInformation, MB_OK, IDOK)
   else if CurPageID = CIVDirPage.ID then
   begin
     // check if all required DLC are installed
@@ -193,7 +253,7 @@ begin
 
     if MissingFolders.Count > 0 then
     begin
-      MsgBox('You don''t have all required DLCs installed. The following DLC are missing:' + #13#10 + #13#10 + MissingFolders.Text + #13#10 + #13#10 + 'Vox Populi can''t be installed if DLCs are missing.', mbInformation, MB_OK);
+      SuppressibleMsgBox('You don''t have all required DLCs installed. The following DLC are missing:' + #13#10 + #13#10 + MissingFolders.Text + #13#10 + #13#10 + 'Vox Populi can''t be installed if DLCs are missing.', mbInformation, MB_OK, IDOK);
       Result := False;
     end
     else
@@ -203,6 +263,12 @@ begin
 
     MissingFolders.Free;
   end;
+end;
+
+function Terrain64ChunksAboveCap: Boolean;
+begin
+  { Without the key (no file yet), the game writes its own default when it starts: 4096 on most current graphics cards }
+  Result := GetIniInt('GraphicsDetailSettings', 'Terrain64Chunks', 4096, 0, 0, ExpandConstant('{app}\GraphicsSettingsDX11.ini')) > 2048;
 end;
 
 function UpdateReadyMemo(Space, NewLine, MemoUserInfoInfo, MemoDirInfo, MemoTypeInfo,
@@ -217,7 +283,10 @@ begin
   S := S + 'Civilization V path' + NewLine;
   S := S + Space + CIVDirPage.Values[0] + NewLine + NewLine;
 
-  S := S + MemoComponentsInfo
+  S := S + MemoComponentsInfo;
+  if not WizardIsComponentSelected('Uninstall') and Terrain64ChunksAboveCap then
+    S := S + NewLine + NewLine + 'Game settings' + NewLine + Space +
+      'Terrain64Chunks in GraphicsSettingsDX11.ini: 2048 (keeps city banners and icons working on large maps at Terrain Detail "Minimum")';
   Result := S;
 end;
 

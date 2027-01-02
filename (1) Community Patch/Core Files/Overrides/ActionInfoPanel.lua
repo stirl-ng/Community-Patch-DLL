@@ -478,7 +478,7 @@ do -- Actions
 			if playerId ~= activePlayerId then
 				local player = Players[playerId]
 
-				if player ~= nil and player:IsHuman() and not player:HasReceivedNetTurnComplete() then
+				if player ~= nil and player:IsHuman() and not player:IsObserver() and not player:HasReceivedNetTurnComplete() then
 					local playerCivKey = txtUnmetPlayer
 
 					if activePlayerTeam:IsHasMet(player:GetTeam()) then
@@ -562,7 +562,7 @@ do -- Listeners
 			or blockingType == t.ENDTURN_BLOCKING_STACKED_UNITS
 			or blockingType == t.ENDTURN_BLOCKING_UNIT_NEEDS_ORDERS
 		then
-			Actions.SelectUnit(player:GetFirstReadyUnit(), true)
+			Actions.SelectUnit(player:GetClosestUnitNeedingOrders() or player:GetFirstReadyUnit(), true)
 		elseif blockingType == t.ENDTURN_BLOCKING_POLICY
 			or blockingType == t.ENDTURN_BLOCKING_CITY_RANGE_ATTACK
 			or EndTurnBlockingTypeToActivateNotificationMap:get(blockingType)
@@ -588,7 +588,7 @@ do -- Listeners
 			or blockingType == t.ENDTURN_BLOCKING_STACKED_UNITS
 			or blockingType == t.ENDTURN_BLOCKING_UNIT_NEEDS_ORDERS
 		then
-			Actions.SelectUnit(player:GetFirstReadyUnit(), true)
+			Actions.SelectUnit(player:GetClosestUnitNeedingOrders() or player:GetFirstReadyUnit(), true)
 		elseif blockingType == t.ENDTURN_BLOCKING_POLICY then
 			UI.RemoveNotification(player:GetEndTurnBlockingNotificationIndex())
 		elseif EndTurnBlockingTypeToActivateNotificationMap:get(blockingType) then

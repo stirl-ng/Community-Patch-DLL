@@ -77,7 +77,7 @@ public:
 	int GetThirdPartyPeaceValue(bool bFromMe, PlayerTypes eOtherPlayer, TeamTypes eWithTeam, bool bLogging = false) const;
 	int GetThirdPartyWarValue(bool bFromMe, PlayerTypes eOtherPlayer, TeamTypes eWithTeam) const;
 	int GetVoteCommitmentValue(bool bFromMe, PlayerTypes eOtherPlayer, int iProposalID, int iVoteChoice, int iNumVotes, bool bRepeal) const;
-	int GetCityValueForDeal(CvCity* pCity, PlayerTypes eAssumedOwner) const;
+	int GetCityValueForDeal(CvCity* pCity, PlayerTypes eAssumedOwner, bool bOnlyCitiesAboutToBeConquered = false, int iWarScore = 0, bool bForCityComparison = false) const;
 
 	void DoAddVoteCommitmentToThem(CvDeal* pDeal, PlayerTypes eThem, int& iTotalValue, int iThresholdValue);
 	void DoAddVoteCommitmentToUs(CvDeal* pDeal, PlayerTypes eThem, int& iTotalValue, int iThresholdValue);
@@ -109,12 +109,6 @@ public:
 	void DoAddGPTToThem(CvDeal* pDeal, PlayerTypes eThem, int& iTotalValue, int iDemandValue = 0);
 	void DoAddGPTToUs(CvDeal* pDeal, PlayerTypes eThem, int& iTotalValue);
 
-	void DoRemoveGPTFromThem(CvDeal* pDeal, PlayerTypes eThem, int iToRemove);
-	void DoRemoveGPTFromUs(CvDeal* pDeal, int iToRemove);
-
-	void DoRemoveGoldFromThem(CvDeal* pDeal, PlayerTypes eThem, int& iGold);
-	void DoRemoveGoldFromUs(CvDeal* pDeal, int& iGold);
-
 	void DoAddItemsToThem(CvDeal* pDeal, PlayerTypes eOtherPlayer, int& iTotalValue, int iThresholdValue, bool bGoldOnly, bool bHumanRequestedEqualization);
 	void DoAddItemsToUs(CvDeal* pDeal, PlayerTypes eOtherPlayer, int& iTotalValue, int iThresholdValue, bool bGoldOnly, bool bHumanRequestedEqualization);
 
@@ -129,21 +123,23 @@ public:
 	int GetPotentialDemandValue(PlayerTypes eOtherPlayer, CvDeal* pDeal, int iIdealValue);
 	bool IsMakeDemand(PlayerTypes eOtherPlayer, CvDeal* pDeal);
 
-	bool IsMakeOfferForLuxuryResource(PlayerTypes eOtherPlayer, CvDeal* pDeal);
-	bool IsMakeOfferForEmbassy(PlayerTypes eOtherPlayer, CvDeal* pDeal);
-	bool IsMakeOfferForOpenBorders(PlayerTypes eOtherPlayer, CvDeal* pDeal);
-	bool IsMakeOfferForResearchAgreement(PlayerTypes eOtherPlayer, CvDeal* pDeal);
-	bool IsMakeOfferForStrategicResource(PlayerTypes eOtherPlayer, CvDeal* pDeal);
+	bool IsMakeOfferToBecomeVassal(PlayerTypes eOtherPlayer, CvDeal* pDeal);
+	bool IsMakeOfferForVassalage(PlayerTypes eOtherPlayer, CvDeal* pDeal);
 	bool IsMakeOfferForDefensivePact(PlayerTypes eOtherPlayer, CvDeal* pDeal);
+	bool IsMakeOfferForRevokeVassalage(PlayerTypes eOtherPlayer, CvDeal* pDeal);
 	bool IsMakeOfferForCityExchange(PlayerTypes eOtherPlayer, CvDeal* pDeal);
-	bool IsMakeOfferForThirdPartyWar(PlayerTypes eOtherPlayer, CvDeal* pDeal);
-	bool IsMakeOfferForThirdPartyPeace(PlayerTypes eOtherPlayer, CvDeal* pDeal);
+	bool IsMakeOfferForTech(PlayerTypes eOtherPlayer, CvDeal* pDeal);
 	bool IsMakeOfferForVote(PlayerTypes eOtherPlayer, CvDeal* pDeal);
 	bool IsMakeOfferForMaps(PlayerTypes eOtherPlayer, CvDeal* pDeal);
-	bool IsMakeOfferForTech(PlayerTypes eOtherPlayer, CvDeal* pDeal);
-	bool IsMakeOfferForVassalage(PlayerTypes eOtherPlayer, CvDeal* pDeal);
-	bool IsMakeOfferToBecomeVassal(PlayerTypes eOtherPlayer, CvDeal* pDeal);
-	bool IsMakeOfferForRevokeVassalage(PlayerTypes eOtherPlayer, CvDeal* pDeal);
+	bool IsMakeOfferForThirdPartyWar(PlayerTypes eOtherPlayer, CvDeal* pDeal);
+	bool IsMakeOfferForThirdPartyPeace(PlayerTypes eOtherPlayer, CvDeal* pDeal);
+	bool IsMakeOfferForStrategicResource(PlayerTypes eOtherPlayer, CvDeal* pDeal);
+	bool IsMakeOfferForEmbassyExchange(PlayerTypes eOtherPlayer, CvDeal* pDeal);
+	bool IsMakeOfferForEmbassy(PlayerTypes eOtherPlayer, CvDeal* pDeal);
+	bool IsMakeOfferForResearchAgreement(PlayerTypes eOtherPlayer, CvDeal* pDeal);
+	bool IsMakeOfferForOpenBordersExchange(PlayerTypes eOtherPlayer, CvDeal* pDeal);
+	bool IsMakeOfferForOpenBorders(PlayerTypes eOtherPlayer, CvDeal* pDeal);
+	bool IsMakeOfferForLuxuryResource(PlayerTypes eOtherPlayer, CvDeal* pDeal);
 
 	// Called when the human opens or closes the Trade Screen
 
@@ -193,14 +189,15 @@ protected:
 		int iData3;
 		bool bFlag1;
 		int iDuration;
+		bool bIsAIOffer;
 		bool bEqualize;
 
-		SDealItemValueParams(TradeableItems eItem_, bool bFromMe_, PlayerTypes eOtherPlayer_, int iData1_, int iData2_, int iData3_, bool bFlag1_, int iDuration_, bool bEqualize_) :
-			eItem(eItem_), bFromMe(bFromMe_), eOtherPlayer(eOtherPlayer_), iData1(iData1_), iData2(iData2_), iData3(iData3_), bFlag1(bFlag1_), iDuration(iDuration_), bEqualize(bEqualize_) { }
+		SDealItemValueParams(TradeableItems eItem_, bool bFromMe_, PlayerTypes eOtherPlayer_, int iData1_, int iData2_, int iData3_, bool bFlag1_, int iDuration_, bool bIsAIOffer_, bool bEqualize_) :
+			eItem(eItem_), bFromMe(bFromMe_), eOtherPlayer(eOtherPlayer_), iData1(iData1_), iData2(iData2_), iData3(iData3_), bFlag1(bFlag1_), iDuration(iDuration_), bIsAIOffer(bIsAIOffer_), bEqualize(bEqualize_) { }
 
 		bool operator==(const SDealItemValueParams& rhs) const
 		{
-			return eItem == rhs.eItem && bFromMe == rhs.bFromMe && eOtherPlayer == rhs.eOtherPlayer && iData1 == rhs.iData1 && iData2 == rhs.iData2 && iData3 == rhs.iData3 && bFlag1 == rhs.bFlag1 && iDuration == rhs.iDuration && bEqualize == rhs.bEqualize;
+			return eItem == rhs.eItem && bFromMe == rhs.bFromMe && eOtherPlayer == rhs.eOtherPlayer && iData1 == rhs.iData1 && iData2 == rhs.iData2 && iData3 == rhs.iData3 && bFlag1 == rhs.bFlag1 && iDuration == rhs.iDuration && bIsAIOffer == rhs.bIsAIOffer && bEqualize == rhs.bEqualize;
 		}
 	};
 
@@ -223,9 +220,10 @@ protected:
 			std::size_t h7 = tr1::hash<bool>()(key.bFlag1);
 			std::size_t h8 = tr1::hash<int>()(key.iDuration);
 			std::size_t h9 = tr1::hash<bool>()(key.bEqualize);
+			std::size_t h10 = tr1::hash<bool>()(key.bIsAIOffer);
  
 			//rotate the bits so that XORing isn't quite as likely to collapse
-			return rotl32(h1,1) ^ rotl32(h2,2) ^ rotl32(h3,3) ^ rotl32(h4,4) ^ rotl32(h5,5) ^ rotl32(h6,6) ^ rotl32(h7,7) ^ rotl32(h8,8) ^ rotl32(h9,9);
+			return rotl32(h1,1) ^ rotl32(h2,2) ^ rotl32(h3,3) ^ rotl32(h4,4) ^ rotl32(h5,5) ^ rotl32(h6,6) ^ rotl32(h7,7) ^ rotl32(h8,8) ^ rotl32(h9,9) ^ rotl32(h10,10);
 		}
 	};
 

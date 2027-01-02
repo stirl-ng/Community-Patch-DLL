@@ -21,18 +21,12 @@
 #pragma warning(disable:4800 ) //forcing value to bool 'true' or 'false'
 
 //Utility macro for registering methods
-#define Method(Name)			\
-	lua_pushcclosure(L, l##Name, 0);	\
-	lua_setfield(L, t, #Name);
+#define Method(Name) kType.registerFunction(#Name, &l##Name);
 
 //------------------------------------------------------------------------------
-void CvLuaUnit::HandleMissingInstance(lua_State* L)
+void CvLuaUnit::Register(ScriptingApiCollection::Object& kType)
 {
-	luaL_error(L, "Instance no longer exists.");
-}
-//------------------------------------------------------------------------------
-void CvLuaUnit::PushMethods(lua_State* L, int t)
-{
+	
 	Method(IsNone);
 	Method(Convert);
 	Method(Upgrade);
@@ -96,6 +90,8 @@ void CvLuaUnit::PushMethods(lua_State* L, int t)
 
 	Method(CanAirlift);
 	Method(CanAirliftAt);
+	Method(CanSealift);
+	Method(CanSealiftAt);
 
 	Method(IsNukeVictim);
 	Method(CanNuke);
@@ -117,8 +113,8 @@ void CvLuaUnit::PushMethods(lua_State* L, int t)
 	Method(CanCreateGreatWork);
 	Method(CreateGreatWork);
 	Method(greatperson);
-	Method(GetCombatVersusOtherReligionOwnLands);
-	Method(GetCombatVersusOtherReligionTheirLands);
+	Method(GetReligionCombatBonusOwnLands);
+	Method(GetReligionCombatBonusTheirLands);
 
 	Method(GetExoticGoodsGoldAmount);
 	Method(GetExoticGoodsXPAmount);
@@ -648,18 +644,12 @@ void CvLuaUnit::PushMethods(lua_State* L, int t)
 	Method(IsWithinDistanceOfTerrain);
 }
 //------------------------------------------------------------------------------
-const char* CvLuaUnit::GetTypeName()
-{
-	return "Unit";
-}
-
-//------------------------------------------------------------------------------
 // Lua member methods
 //------------------------------------------------------------------------------
 //bool isNone();
 int CvLuaUnit::lIsNone(lua_State* L)
 {
-	const bool bDoesNotExist = (GetInstance(L, false) == NULL);
+	const bool bDoesNotExist = (GetInstance(L, 1, false) == NULL);
 	lua_pushboolean(L, bDoesNotExist);
 
 	return 1;
@@ -671,7 +661,8 @@ int CvLuaUnit::lConvert(lua_State* L)
 	CvUnit* pkUnit = GetInstance(L);
 	CvUnit* pkUnitToConvert = GetInstance(L, 2);
 	bool bIsUpgrade = lua_toboolean(L, 3);
-	pkUnit->convert(pkUnitToConvert, bIsUpgrade);
+	bool bIsGift = luaL_optbool(L, 4, false);
+	pkUnit->convert(pkUnitToConvert, bIsUpgrade, bIsGift);
 
 	// Unlike every other call to CvUnit::convert() do NOT call CvUnit::setupGraphical() here as it creates ghost units on the map
 	return 0;
@@ -794,9 +785,11 @@ int CvLuaUnit::lGeneratePath(lua_State* L)
 		lua_setfield(L, t, "RemainingMovement");
 		lua_pushinteger(L, kNode.turns);
 		lua_setfield(L, t, "Turn");
+		lua_pushinteger(L, PathHelpers::GetUITurnNumber(pkUnit, kNode));
+		lua_setfield(L, t, "UITurn");
 		lua_pushinteger(L, 0);
 		lua_setfield(L, t, "Flags");
-		lua_pushboolean(L, newPath.get(i)->isVisible(pkUnit->getTeam())==false ); //don't have that info, make it up
+		lua_pushboolean(L, !newPath.get(i)->isVisible(pkUnit->getTeam()) ); //don't have that info, make it up
 		lua_setfield(L, t, "Invisible");
 		lua_pushboolean(L, newPath.get(i)->isAdjacentNonvisible(pkUnit->getTeam()) ); //don't have that info, make it up
 		lua_setfield(L, t, "AdjInvisible");
@@ -837,7 +830,7 @@ int CvLuaUnit::lGetActivePath(lua_State* L)
 		lua_setfield(L, t, "Turn");
 		lua_pushinteger(L, 0);
 		lua_setfield(L, t, "Flags");
-		lua_pushboolean(L, newPath.get(i)->isVisible(pkUnit->getTeam()) == false); //don't have that info, make it up
+		lua_pushboolean(L, !newPath.get(i)->isVisible(pkUnit->getTeam())); //don't have that info, make it up
 		lua_setfield(L, t, "Invisible");
 		lua_pushboolean(L, newPath.get(i)->isAdjacentNonvisible(pkUnit->getTeam())); //don't have that info, make it up
 		lua_setfield(L, t, "AdjInvisible");
@@ -886,7 +879,7 @@ int CvLuaUnit::lGetWaypointPath(lua_State* L)
 			lua_setfield(L, t, "Turn");
 			lua_pushinteger(L, 0);
 			lua_setfield(L, t, "Flags");
-			lua_pushboolean(L, newPath.get(i)->isVisible(pkUnit->getTeam()) == false); //don't have that info, make it up
+			lua_pushboolean(L, !newPath.get(i)->isVisible(pkUnit->getTeam())); //don't have that info, make it up
 			lua_setfield(L, t, "Invisible");
 			lua_pushboolean(L, newPath.get(i)->isAdjacentNonvisible(pkUnit->getTeam())); //don't have that info, make it up
 			lua_setfield(L, t, "AdjInvisible"); 
@@ -930,7 +923,7 @@ int CvLuaUnit::lGeneratePathToNextWaypoint(lua_State* L)
 		lua_setfield(L, t, "Turn");
 		lua_pushinteger(L, 0);
 		lua_setfield(L, t, "Flags");
-		lua_pushboolean(L, newPath.get(i)->isVisible(pkUnit->getTeam()) == false); //don't have that info, make it up
+		lua_pushboolean(L, !newPath.get(i)->isVisible(pkUnit->getTeam())); //don't have that info, make it up
 		lua_setfield(L, t, "Invisible");
 		lua_pushboolean(L, newPath.get(i)->isAdjacentNonvisible(pkUnit->getTeam())); //don't have that info, make it up
 		lua_setfield(L, t, "AdjInvisible");
@@ -1591,6 +1584,30 @@ int CvLuaUnit::lCanAirliftAt(lua_State* L)
 	return 1;
 }
 //------------------------------------------------------------------------------
+//bool canSealift(CyPlot* pPlot);
+int CvLuaUnit::lCanSealift(lua_State* L)
+{
+	CvUnit* pkUnit = GetInstance(L);
+	CvPlot* pkPlot = CvLuaPlot::GetInstance(L, 2);
+	const bool bResult = pkUnit->canSealift(pkPlot);
+
+	lua_pushboolean(L, bResult);
+	return 1;
+}
+//------------------------------------------------------------------------------
+//bool canSealiftAt(CyPlot* pPlot, int iX, int iY);
+int CvLuaUnit::lCanSealiftAt(lua_State* L)
+{
+	CvUnit* pkUnit = GetInstance(L);
+	CvPlot* pkPlot = CvLuaPlot::GetInstance(L, 2);
+	const int x = lua_tointeger(L, 3);
+	const int y = lua_tointeger(L, 4);
+	const bool bResult = pkUnit->canSealiftAt(pkPlot, x, y);
+
+	lua_pushboolean(L, bResult);
+	return 1;
+}
+//------------------------------------------------------------------------------
 //bool isNukeVictim(CyPlot* pPlot, int /*TeamTypes*/ eTeam);
 int CvLuaUnit::lIsNukeVictim(lua_State* L)
 {
@@ -1776,8 +1793,8 @@ int CvLuaUnit::lgreatperson(lua_State* L)
 	return 1;
 }
 //------------------------------------------------------------------------------
-//bool GetCombatVersusOtherReligionOwnLands();
-int CvLuaUnit::lGetCombatVersusOtherReligionOwnLands(lua_State* L)
+//bool GetReligionCombatBonusOwnLands();
+int CvLuaUnit::lGetReligionCombatBonusOwnLands(lua_State* L)
 {
 	int iRtnValue = 0;
 
@@ -1786,32 +1803,24 @@ int CvLuaUnit::lGetCombatVersusOtherReligionOwnLands(lua_State* L)
 	if (pkUnit && pkUnit->getDomainType() == DOMAIN_LAND && pkOtherUnit)
 	{
 		CvGameReligions* pReligions = GC.getGame().GetGameReligions();
-		ReligionTypes eOwnedReligion = GET_PLAYER(pkUnit->getOwner()).GetReligions()->GetOwnedReligion();
+		ReligionTypes eStateReligion = GET_PLAYER(pkUnit->getOwner()).GetReligions()->GetStateReligion();
 		ReligionTypes eTheirReligion = GET_PLAYER(pkOtherUnit->getOwner()).GetReligions()->GetStateReligion();
 
-		if (eOwnedReligion != NO_RELIGION)
+		if (eStateReligion != NO_RELIGION)
 		{
-			const CvReligion* pReligion = pReligions->GetReligion(eOwnedReligion, pkUnit->getOwner());
+			const CvReligion* pReligion = pReligions->GetReligion(eStateReligion, pkUnit->getOwner());
 			if (pReligion)
 			{
 				CvCity* pHolyCity = pReligion->GetHolyCity();
-				if (eTheirReligion != eOwnedReligion)
-				{			
-					int iOtherOwn = pReligion->m_Beliefs.GetCombatVersusOtherReligionOwnLands(pkUnit->getOwner(), pHolyCity);
-					// Bonus in own land
-					if((iOtherOwn > 0) && pkUnit->plot()->IsFriendlyTerritory(pkUnit->getOwner()))
-					{
-						iRtnValue = iOtherOwn;
-					}
-				}
-				else
+							
+				int iOwn = pReligion->m_Beliefs.GetCombatBonusOwnLands(pkUnit->getOwner(), pHolyCity);
+				int iOtherOwn = pReligion->m_Beliefs.GetCombatBonusVersusOtherReligionOwnLands(pkUnit->getOwner(), pHolyCity);
+				// Bonus in own land
+				if((iOwn > 0 || iOtherOwn > 0) && pkUnit->plot()->IsFriendlyTerritory(pkUnit->getOwner()))
 				{
-					int iOtherOwn = pReligion->m_Beliefs.GetCombatVersusOtherReligionOwnLands(pkUnit->getOwner(), pHolyCity);
-					// Bonus in own land
-					if((iOtherOwn > 0) && pkUnit->plot()->IsFriendlyTerritory(pkUnit->getOwner()))
-					{
-						iRtnValue = (iOtherOwn / 2);
-					}
+					iRtnValue = iOwn;
+					if (eTheirReligion != eStateReligion)
+						iRtnValue += iOtherOwn;
 				}
 			}
 		}
@@ -1821,8 +1830,8 @@ int CvLuaUnit::lGetCombatVersusOtherReligionOwnLands(lua_State* L)
 	return 1;
 }
 //------------------------------------------------------------------------------
-//bool GetCombatVersusOtherReligionTheirLands();
-int CvLuaUnit::lGetCombatVersusOtherReligionTheirLands(lua_State* L)
+//bool GetReligionCombatBonusTheirLands();
+int CvLuaUnit::lGetReligionCombatBonusTheirLands(lua_State* L)
 {
 	int iRtnValue = 0;
 
@@ -1840,23 +1849,15 @@ int CvLuaUnit::lGetCombatVersusOtherReligionTheirLands(lua_State* L)
 			if (pReligion)
 			{
 				CvCity* pHolyCity = pReligion->GetHolyCity();
-				if (eTheirReligion != eOwnedReligion)
-				{			
-					int iOtherTheir = pReligion->m_Beliefs.GetCombatVersusOtherReligionTheirLands(pkUnit->getOwner(), pHolyCity);
-					//Bonus in their land
-					if ((iOtherTheir > 0) && pkOtherUnit->plot()->IsFriendlyTerritory(pkOtherUnit->getOwner()))
-					{
-						iRtnValue = iOtherTheir;
-					}
-				}
-				else
+
+				int iTheir = pReligion->m_Beliefs.GetCombatBonusTheirLands(pkUnit->getOwner(), pHolyCity);
+				int iOtherTheir = pReligion->m_Beliefs.GetCombatBonusVersusOtherReligionTheirLands(pkUnit->getOwner(), pHolyCity);
+				// Bonus in their lands
+				if((iTheir > 0 || iOtherTheir > 0) && pkOtherUnit->plot()->IsFriendlyTerritory(pkOtherUnit->getOwner()))
 				{
-					int iOtherTheir = pReligion->m_Beliefs.GetCombatVersusOtherReligionTheirLands(pkUnit->getOwner(), pHolyCity);
-					//Bonus in their land
-					if ((iOtherTheir > 0) && pkOtherUnit->plot()->IsFriendlyTerritory(pkOtherUnit->getOwner()))
-					{
-						iRtnValue = (iOtherTheir / 2);
-					}
+					iRtnValue = iTheir;
+					if (eTheirReligion != eOwnedReligion)
+						iRtnValue += iOtherTheir;
 				}
 			}
 		}
@@ -1955,8 +1956,7 @@ int CvLuaUnit::lIsRangeAttackOnlyInDomain(lua_State* L)
 int CvLuaUnit::lIsCityAttackOnly(lua_State* L)
 {
 	CvUnit* pkUnit = GetInstance(L);
-	//for historical reasons, we keep the lua name, but in the dll we use a better one
-	const bool bResult = pkUnit->IsCityAttackSupport();
+	const bool bResult = pkUnit->IsCityAttackOnly();
 	lua_pushboolean(L, bResult);
 	return 1;
 }
@@ -2756,7 +2756,7 @@ int CvLuaUnit::lGetImprovementBuildType(lua_State* L)
 {
 	CvUnit* pkUnit = GetInstance(L);
 	const BuildTypes eBuild = pkUnit->getBuildType();
-	const CvBuildInfo* pBuild = GC.getBuildInfo(eBuild);
+	const CvBuildInfo* pBuild = (eBuild != NO_BUILD) ? GC.getBuildInfo(eBuild) : NULL;
 	int iImprovement = (int)NO_IMPROVEMENT;
 	if (pBuild)
 	{
@@ -3229,7 +3229,7 @@ int CvLuaUnit::lIsEnemyInMovementRange(lua_State* L)
 	const bool bOnlyFortified = lua_toboolean(L, 2);
 	const bool bOnlyCities = lua_toboolean(L, 3);
 
-	lua_pushboolean(L, pkUnit->GetPlotsWithEnemyInMovementRange(bOnlyFortified, bOnlyCities).size()>0);
+	lua_pushboolean(L, !pkUnit->GetPlotsWithEnemyInMovementRange(bOnlyFortified, bOnlyCities).empty());
 	return 1;
 }
 
@@ -3702,7 +3702,7 @@ int CvLuaUnit::lGetMovementRules(lua_State* L)
 	if (pkUnit != NULL && pkOtherUnit != NULL && !pkOtherUnit->isDelayedDeath())
 	{
 		vector<PlagueInfo> vInflictedPlagues = pkOtherUnit->GetPlaguesToInflict();
-		if (vInflictedPlagues.size() > 0)
+		if (!vInflictedPlagues.empty())
 		{
 			for (std::vector<PlagueInfo>::iterator it = vInflictedPlagues.begin(); it != vInflictedPlagues.end(); it++)
 			{
@@ -3773,7 +3773,7 @@ int CvLuaUnit::lGetWithdrawChance(lua_State* L)
 {
 	CvUnit* pkUnit = GetInstance(L);
 	CvUnit* pkAttacker = CvLuaUnit::GetInstance(L, 2);
-	int iResult;
+	int iResult = 0;
 	if (pkUnit->getExtraWithdrawal() > 0)
 		iResult = pkUnit->GetWithdrawChance(*pkAttacker);
 	else
@@ -6565,60 +6565,15 @@ int CvLuaUnit::lGetCombatModFromUnitLevel(lua_State* L)
 int CvLuaUnit::lGetMonopolyAttackBonus(lua_State* L)
 {
 	CvUnit* pkUnit = GetInstance(L);
-	int iAttackBonus = 0;
-	for (int iResourceLoop = 0; iResourceLoop < GC.getNumResourceInfos(); iResourceLoop++)
-	{
-		ResourceTypes eResourceLoop = (ResourceTypes) iResourceLoop;
-		CvResourceInfo* pInfo = GC.getResourceInfo(eResourceLoop);
-		if (pInfo && pInfo->isMonopoly())
-		{
-			// Strategic monopolies
-			if (GET_PLAYER(pkUnit->getOwner()).HasStrategicMonopoly(eResourceLoop) && (pInfo->getMonopolyAttackBonus() > 0 || pInfo->getMonopolyAttackBonus(MONOPOLY_STRATEGIC) > 0))
-			{
-				iAttackBonus +=  pInfo->getMonopolyAttackBonus();
-				iAttackBonus += pInfo->getMonopolyAttackBonus(MONOPOLY_STRATEGIC);
-			}
-			// Global monopolies
-			if (GET_PLAYER(pkUnit->getOwner()).HasGlobalMonopoly(eResourceLoop) && pInfo->getMonopolyAttackBonus(MONOPOLY_GLOBAL) > 0)
-			{
-				int iTempBonus = pInfo->getMonopolyAttackBonus(MONOPOLY_GLOBAL);
-				iTempBonus += GET_PLAYER(pkUnit->getOwner()).GetMonopolyModPercent(); // Global monopolies get the mod percent boost from policies.
-				iAttackBonus += iTempBonus;
-			}
-		}
-	}
-	lua_pushinteger(L, iAttackBonus);
-
+	lua_pushinteger(L, GET_PLAYER(pkUnit->getOwner()).GetCombatAttackBonusFromMonopolies(pkUnit->getDomainType()));
 	return 1;
 }
+
 //int GetMonopolyDefenseBonus();
 int CvLuaUnit::lGetMonopolyDefenseBonus(lua_State* L)
 {
 	CvUnit* pkUnit = GetInstance(L);
-	int iDefenseBonus = 0;
-	for (int iResourceLoop = 0; iResourceLoop < GC.getNumResourceInfos(); iResourceLoop++)
-	{
-		ResourceTypes eResourceLoop = (ResourceTypes) iResourceLoop;
-		CvResourceInfo* pInfo = GC.getResourceInfo(eResourceLoop);
-		if (pInfo && pInfo->isMonopoly())
-		{
-			// Strategic monopolies
-			if (GET_PLAYER(pkUnit->getOwner()).HasStrategicMonopoly(eResourceLoop) && (pInfo->getMonopolyDefenseBonus() > 0 || pInfo->getMonopolyDefenseBonus(MONOPOLY_STRATEGIC) > 0))
-			{
-				iDefenseBonus +=  pInfo->getMonopolyDefenseBonus();
-				iDefenseBonus += pInfo->getMonopolyAttackBonus(MONOPOLY_STRATEGIC);
-			}
-			// Global monopolies
-			if (GET_PLAYER(pkUnit->getOwner()).HasGlobalMonopoly(eResourceLoop) && pInfo->getMonopolyDefenseBonus(MONOPOLY_GLOBAL) > 0)
-			{
-				int iTempBonus = pInfo->getMonopolyDefenseBonus(MONOPOLY_GLOBAL);
-				iTempBonus += GET_PLAYER(pkUnit->getOwner()).GetMonopolyModPercent(); // Global monopolies get the mod percent boost from policies.
-				iDefenseBonus += iTempBonus;
-			}
-		}
-	}
-	lua_pushinteger(L, iDefenseBonus);
-
+	lua_pushinteger(L, GET_PLAYER(pkUnit->getOwner()).GetCombatDefenseBonusFromMonopolies(pkUnit->getDomainType()));
 	return 1;
 }
 
@@ -6746,3 +6701,6 @@ LUAAPIIMPL(Unit, IsWithinDistanceOfResource)
 LUAAPIIMPL(Unit, IsOnTerrain)
 LUAAPIIMPL(Unit, IsAdjacentToTerrain)
 LUAAPIIMPL(Unit, IsWithinDistanceOfTerrain)
+
+LuaTypes_DefineInstanced( CvUnit, CvLuaUnit );
+REGISTER_SCRIPTING_LIBRARY(Unit, CvLuaUnit::RegisterType);

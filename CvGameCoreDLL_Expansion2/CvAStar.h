@@ -70,9 +70,6 @@ public:
 	// Generates a path
 	bool FindPathWithCurrentConfiguration(int iXstart, int iYstart, int iXdest, int iYdest);
 
-	// Verifies if the given path is still valid
-	bool VerifyPath(const SPath& path);
-
 	// Get the result
 	SPath GetCurrentPath(TurnCountMode eMode) const;
 
@@ -158,6 +155,15 @@ public:
 		m_bAirliftImprovementsChecked = bNewValue;
 	}
 
+	inline bool IsSealiftCitiesChecked() const
+	{
+		return m_bSealiftCitiesChecked;
+	}
+	inline void SetSealiftCitiesChecked(bool bNewValue)
+	{
+		m_bSealiftCitiesChecked = bNewValue;
+	}
+
 	inline bool IsChangePortCitiesChecked() const
 	{
 		return m_bChangePortCitiesChecked;
@@ -206,6 +212,9 @@ protected:
 	void Reset();
 
 	CvAStarNode* GetBest();
+	void UpdateOpenNode(CvAStarNode* node);
+	void SiftUpOpenNode(int iIndex);
+	void SiftDownOpenNode(int iIndex);
 
 	void CreateChildren(CvAStarNode* node);
 	NodeState LinkChild(CvAStarNode* node, CvAStarNode* check);
@@ -243,9 +252,8 @@ protected:
 
 	bool m_bWrapX;
 	bool m_bWrapY;
-	bool m_bHeapDirty;
 
-	//vector performance is better than lists!
+	//vector performance is better than lists! open nodes form a binary heap with the best node first
 	std::vector<CvAStarNode*> m_openNodes;
 	std::vector<CvAStarNode*> m_closedNodes;
 
@@ -269,6 +277,8 @@ protected:
 
 	bool m_bAirliftCitiesChecked; // performance: we need to evaluate airlift targets only the first time we're on a plot that allows airlift from
 	bool m_bAirliftImprovementsChecked; // we need two cached values for airlift: improvements can always be targeted, but cities only when airlifting from a city, not when airlifting from an improvement
+	bool m_bSealiftCitiesChecked;
+	bool m_bSealiftImprovementsChecked;
 	bool m_bChangePortCitiesChecked; // performance: we need to evaluate great admiral targets only the first time we're on a plot that allows changing ports
 
 	//for debugging
@@ -289,8 +299,9 @@ public:
 	virtual int GetPathLengthInPlots(const CvPlot* pStartPlot, const CvPlot* pEndPlot, const SPathFinderUserData& data);
 	virtual int GetPathLengthInTurns(int iXstart, int iYstart, int iXdest, int iYdest, const SPathFinderUserData& data);
 	virtual int GetPathLengthInTurns(const CvPlot* pStartPlot, const CvPlot* pEndPlot, const SPathFinderUserData& data);
-	virtual ReachablePlots GetPlotsInReach(int iXstart, int iYstart, const SPathFinderUserData& data);
-	virtual ReachablePlots GetPlotsInReach(const CvPlot* pStartPlot, const SPathFinderUserData& data);
+	// Iteration-only callers can skip the sorted lookup. Call createIndex() before find() on such results.
+	virtual ReachablePlots GetPlotsInReach(int iXstart, int iYstart, const SPathFinderUserData& data, bool bCreateIndex = true);
+	virtual ReachablePlots GetPlotsInReach(const CvPlot* pStartPlot, const SPathFinderUserData& data, bool bCreateIndex = true);
 	virtual map<int,SPath> GetMultiplePaths(const CvPlot* pStartPlot, vector<CvPlot*> vDestPlots, const SPathFinderUserData& data);
 	virtual bool DestinationReached(int iToX, int iToY) const;
 };
@@ -300,6 +311,30 @@ public:
 //-------------------------------------------------------------------------------------------------
 class CvStepFinder : public CvPathFinder
 {
+public:
+	// Reuse the last land or sea search for this city while its inputs still match.
+	map<int, SPath> GetTradePaths(const CvPlot* origin, const vector<CvPlot*>& destinations, const SPathFinderUserData& data);
+	// Start with an empty search cache.
+	CvStepFinder() : m_tradeSearchBytes(0) {}
+	// Drop the search results when the map changes.
+	virtual void DeInit();
+
+private:
+	struct TradeSearch
+	{
+		int range;
+		unsigned int abilities;
+		vector<int> destinations;
+		vector<int> plots;
+		vector<unsigned long long> inputs;
+		map<int, SPath> paths;
+		// Estimate retained storage for the 32-bit cache budget.
+		size_t bytes() const;
+	};
+	typedef map<pair<int, PathType>, TradeSearch> TradeSearches;
+	TradeSearches m_tradeSearches;
+	size_t m_tradeSearchBytes;
+
 	virtual bool CanEndTurnAtNode(const CvAStarNode* temp) const;
 	virtual bool CommonNeighborIsPassable(const CvAStarNode* a, const CvAStarNode* b) const;
 	virtual bool AddStopNodeIfRequired(const CvAStarNode* current, const CvAStarNode* next);
@@ -352,6 +387,7 @@ int StepValid(const CvAStarNode* parent, const CvAStarNode* node, const SPathFin
 int StepValidAnyArea(const CvAStarNode* parent, const CvAStarNode* node, const SPathFinderUserData& data, const CvAStar* finder);
 int StepValidWide(const CvAStarNode* parent, const CvAStarNode* node, const SPathFinderUserData& data, const CvAStar* finder);
 int StepCost(const CvAStarNode* parent, const CvAStarNode* node, const SPathFinderUserData& data, CvAStar* finder);
+void FillSimplePlotDistances(const CvPlot* pStartPlot, const SPathFinderUserData& data, int iMaxSteps, vector<pair<int, int> >& distances);
 
 int CityConnectionLandValid(const CvAStarNode* parent, const CvAStarNode* node, const SPathFinderUserData& data, const CvAStar* finder);
 int CityConnectionGetExtraChildren(const CvAStarNode* node, const CvAStar* finder, vector<pair<int,int>>& out);
@@ -393,11 +429,9 @@ bool IsPlotConnectedToPlot(PlayerTypes ePlayer, CvPlot* pFromPlot, CvPlot* pToPl
 
 namespace PathHelpers
 {
-	CvPlot* GetXPlotsFromEnd(const SPath& path, int iPlotsFromEnd, bool bLeaveEnemyTerritory);
-	int CountPlotsOwnedByXInPath(const SPath& path, PlayerTypes ePlayer);
-	int CountPlotsOwnedAnyoneInPath(const SPath& path, PlayerTypes eExceptPlayer);
 	CvPlot* GetPathFirstPlot(const SPath& path);
 	CvPlot* GetPathEndFirstTurnPlot(const SPath& path);
+	int GetUITurnNumber(const CvUnit* pUnit, const SPathNode& node);
 }
 
 #endif	//CVASTAR_H

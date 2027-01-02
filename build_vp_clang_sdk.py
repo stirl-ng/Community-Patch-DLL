@@ -7,7 +7,7 @@ import time
 import tempfile
 from pathlib import Path
 import argparse
-from queue import Queue
+import shutil
 
 class Config(Enum):
     Release = 0
@@ -15,7 +15,21 @@ class Config(Enum):
 
 CORE_DLL = 'CvGameCore_Expansion2'
 PROJECT_DIR = Path().resolve()
-SDK_VERSION = '7.0'  # Change this to the appropriate SDK version if different, e.g. 7.0A
+VC9_DIR = r'C:\Program Files (x86)\Microsoft Visual Studio 9.0\VC'
+SDK_ROOT = r'C:\Program Files (x86)\Microsoft SDKs\Windows'
+
+def find_sdk_version() -> str:
+    """SDK 7.0 (what vc9-toolset installs, and CI), else 7.0A (installed with Visual Studio 2010)."""
+    if not os.path.isfile(os.path.join(VC9_DIR, 'include', 'yvals.h')):
+        sys.exit(f'VC9 (Visual C++ 2008 SP1) not found in {VC9_DIR}. install-vc9.ps1 from '
+                 'https://github.com/JohnsterID/vc9-toolset installs it with SDK 7.0, without Visual Studio 2008.')
+    for version in ('7.0', '7.0A'):
+        if os.path.isfile(os.path.join(SDK_ROOT, f'v{version}', 'Include', 'Windows.h')):
+            return version
+    sys.exit(f'Windows SDK 7.0 or 7.0A not found in {SDK_ROOT}. install-vc9.ps1 from '
+             'https://github.com/JohnsterID/vc9-toolset installs SDK 7.0.')
+
+SDK_VERSION = find_sdk_version()
 INCLUDE_PATHS = [
     rf'C:\Program Files (x86)\Microsoft SDKs\Windows\v{SDK_VERSION}\Include',
     rf'C:\Program Files (x86)\Microsoft Visual Studio 9.0\VC\include'
@@ -100,6 +114,7 @@ CPP = [
     'CvGameCoreDLL_Expansion2\\Lua\\CvLuaCity.cpp',
     'CvGameCoreDLL_Expansion2\\Lua\\CvLuaDeal.cpp',
     'CvGameCoreDLL_Expansion2\\Lua\\CvLuaEnums.cpp',
+    'CvGameCoreDLL_Expansion2\\Lua\\CvLuaExe.cpp',
     'CvGameCoreDLL_Expansion2\\Lua\\CvLuaFractal.cpp',
     'CvGameCoreDLL_Expansion2\\Lua\\CvLuaGame.cpp',
     'CvGameCoreDLL_Expansion2\\Lua\\CvLuaGameInfo.cpp',
@@ -158,6 +173,10 @@ CPP = [
     'CvGameCoreDLL_Expansion2\\CvDllEraInfo.cpp',
     'CvGameCoreDLL_Expansion2\\CvDllFeatureInfo.cpp',
     'CvGameCoreDLL_Expansion2\\CvDllGame.cpp',
+    'CvGameCoreDLL_Expansion2\\Exe\\CvExe.cpp',
+    'CvGameCoreDLL_Expansion2\\Exe\\CvExeApi.cpp',
+    'CvGameCoreDLL_Expansion2\\Exe\\CvExeBuild.cpp',
+    'CvGameCoreDLL_Expansion2\\Exe\\CvExeSymbols.cpp',
     'CvGameCoreDLL_Expansion2\\CvDllGameAsynch.cpp',
     'CvGameCoreDLL_Expansion2\\CvDllGameDeals.cpp',
     'CvGameCoreDLL_Expansion2\\CvDllGameOptionInfo.cpp',
@@ -200,7 +219,6 @@ CPP = [
     'CvGameCoreDLL_Expansion2\\CvEspionageClasses.cpp',
     'CvGameCoreDLL_Expansion2\\CvEventLog.cpp',
     'CvGameCoreDLL_Expansion2\\CvFlavorManager.cpp',
-    'CvGameCoreDLL_Expansion2\\CvFractal.cpp',
     'CvGameCoreDLL_Expansion2\\CvGame.cpp',
     'CvGameCoreDLL_Expansion2\\CvGameCoreDLL.cpp',
     'CvGameCoreDLL_Expansion2\\CvGameCoreEnumSerialization.cpp',
@@ -266,6 +284,7 @@ CPP = [
     'CvGameCoreDLL_Expansion2\\CvVotingClasses.cpp',
     'CvGameCoreDLL_Expansion2\\CvWonderProductionAI.cpp',
     'CvGameCoreDLL_Expansion2\\CvWorldBuilderMapLoader.cpp',
+    'CvGameCoreDLL_Expansion2\\SqliteLogger.cpp',
 ]
 
 class TaskResult:
@@ -290,31 +309,61 @@ class Task:
         else:
             return None
 
+def default_jobs() -> int:
+    # One compile per logical CPU. Starting every TU at once (~177 clang processes) can exhaust memory
+    # and stall the machine.
+    return max(1, os.cpu_count() or 4)
+
 class TaskMan:
-    pending: Queue
-    def __init__(self):
-        self.pending = Queue()
+    """Runs at most max_jobs processes at a time; the rest wait their turn."""
+    def __init__(self, max_jobs: int = 0):
+        self.max_jobs = max(1, max_jobs or default_jobs())
+        self.queued: list = []
+        self.running: list[Task] = []
+        self.results: list[TaskResult] = []
 
     def spawn(self, commands: typing.Union[str, list[str]], env: typing.Optional[dict[str, str]]=None, shell: bool=False, log:any =None):
-        task = Task(commands, env=env, shell=shell, log=log)
-        self.pending.put(task)
+        self.queued.append((commands, env, shell, log))
+        self._fill()
+
+    def _fill(self):
+        while self.queued and len(self.running) < self.max_jobs:
+            commands, env, shell, log = self.queued.pop(0)
+            self.running.append(Task(commands, env=env, shell=shell, log=log))
 
     def wait(self) -> list[TaskResult]:
-        results: list[TaskResult] = []
-        while not self.pending.empty():
-            task = self.pending.get()
-            if result := task.poll():
-                results.append(result)
-            else:
-                self.pending.put(task)
-        return results
-        
+        while self.running or self.queued:
+            still = []
+            for task in self.running:
+                result = task.poll()
+                if result is not None:
+                    self.results.append(result)
+                else:
+                    still.append(task)
+            self.running = still
+            self._fill()
+            if self.running:
+                time.sleep(0.05)
+        return self.results
+
 def set_environment(sdk_version: str):
     sdk_path = rf'C:\Program Files (x86)\Microsoft SDKs\Windows\v{sdk_version}'
     vs_path = r'C:\Program Files (x86)\Microsoft Visual Studio 9.0\VC'
     os.environ['INCLUDE'] = f'{sdk_path}\\Include;{vs_path}\\include'
     os.environ['LIB'] = f'{sdk_path}\\Lib;{vs_path}\\lib'
     os.environ['PATH'] = f'{sdk_path}\\Bin;{vs_path}\\bin;' + os.environ['PATH']
+
+def warn_if_32bit_linker(config: Config):
+    """The Release build links with LTO, which needs more memory than a 32-bit lld-link.exe can use."""
+    linker = shutil.which('lld-link.exe')
+    if config != Config.Release or linker is None:
+        return
+    with open(linker, 'rb') as f:
+        header = f.read(4096)
+    pe = int.from_bytes(header[0x3c:0x40], 'little')
+    if header[pe + 4:pe + 6] == b'\x4c\x01':  # IMAGE_FILE_MACHINE_I386
+        print(f'WARNING: {linker} is 32-bit; the Release (LTO) link can run out of memory. '
+              'Put a 64-bit LLVM (C:\\Program Files\\LLVM\\bin) first in PATH.')
 
 def print_environment():
     print("INCLUDE:", os.environ.get('INCLUDE', 'Not Set'))
@@ -336,7 +385,10 @@ def build_cl_config_args(config: Config) -> list[str]:
     for include_dir in INCLUDE_DIRS:
         args.append(f'/I"{os.path.join(PROJECT_DIR, include_dir)}"')
     for include_path in INCLUDE_PATHS:
-        args.append(f'-external:I"{include_path}"')
+        # /imsvc, not -external:I: that one puts VC9's headers ahead of clang's own
+        # vadefs.h, whose va_start fix is what keeps inlined sprintf_s and
+        # CvString::format working. Without it the Release DLL crashes on mod load.
+        args.append(f'/imsvc"{include_path}"')
     for suppress in CL_SUPPRESS:
         args.append(f'-Wno-{suppress}')
     return args
@@ -402,10 +454,11 @@ def build_pch(cl: str, cl_args: str, pch_path: Path, build_dir: Path, log: typin
     end_time = time.time()
     print(f'precompiled header build finished after {end_time - start_time} seconds')
 
-def build_cpps(cl: str, cl_args: str, pch_path: Path, build_dir: Path, log: typing.IO):
+def build_cpps(cl: str, cl_args: str, pch_path: Path, build_dir: Path, log: typing.IO, jobs: int = 0):
     print('building cpps...')
     start_time = time.time()
-    build_tasks = TaskMan()
+    build_tasks = TaskMan(jobs)
+    print(f'running at most {build_tasks.max_jobs} compiles at a time (--jobs)')
     logs: dict[Path, typing.IO] = {}
     try:
         for cpp in CPP:
@@ -481,11 +534,13 @@ print_environment()
 
 arg_parser = argparse.ArgumentParser(description='Build VP.')
 arg_parser.add_argument('--config', type=str, default='debug', choices=['release', 'debug'])
+arg_parser.add_argument('-j', '--jobs', type=int, default=default_jobs(), help=f'concurrent compiles (default: {default_jobs()}, one per logical CPU)')
 args = arg_parser.parse_args()
 config = Config.Release if args.config == 'release' else Config.Debug
 
 cl = 'clang-cl.exe'
 link = 'lld-link.exe'
+warn_if_32bit_linker(config)
 build_dir = PROJECT_DIR.joinpath(BUILD_DIR[config])
 out_dir = PROJECT_DIR.joinpath(PROJECT_DIR, OUT_DIR[config])
 cl_args = ' '.join(build_cl_config_args(config))
@@ -498,7 +553,7 @@ try:
     update_commit_id(log)
     build_clang_cpp(cl, cl_args, build_dir, log)
     build_pch(cl, cl_args, pch_path, build_dir, log)
-    build_cpps(cl, cl_args, pch_path, build_dir, log)
+    build_cpps(cl, cl_args, pch_path, build_dir, log, jobs=args.jobs)
     link_dll(link, link_args, build_dir, out_dir, log)
 finally:
     log.close()

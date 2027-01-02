@@ -78,7 +78,6 @@ local ToGridFromHex = ToGridFromHex
 local ToHexFromGrid = ToHexFromGrid
 local UI = UI
 local UI_GetUnitPortraitIcon = UI.GetUnitPortraitIcon
-local UnitMoving = UnitMoving
 local YieldDisplayTypes = YieldDisplayTypes
 
 -------------------------------
@@ -563,8 +562,11 @@ local g_cityToolTips = {
 	CityIsMined = function()
 		return L"TXT_KEY_CITY_MINED"
 	end,
-	CityHasAirport = function()
-		return L"TXT_KEY_CITY_HAS_AIRPORT"
+	CityCanAirlift = function()
+		return L"TXT_KEY_CITY_HAS_AIRLIFT"
+	end,
+	CityCanSealift = function()
+		return L"TXT_KEY_CITY_HAS_SEALIFT"
 	end,
 	CityHasOffice = function( city )
 		if Players[city:GetOwner()]:GetCorporation() ~= -1  then
@@ -627,16 +629,6 @@ local function ClearHexHighlights()
 	Events_ClearHexHighlightStyle( "EnemyOutline" )
 	Events_ClearHexHighlightStyle( "CityLimits" )
 	g_cityHexHighlight = false
-end
-
--------------------------------------------------
--- Show/hide the garrison frame icon
--------------------------------------------------
-local function HideGarrisonFrame( instance, isHide )
-	-- Only the active team has a Garrison ring
-	if instance and instance[1] then
-		instance.GarrisonFrame:SetHide( isHide )
-	end
 end
 
 -------------------------------------------------
@@ -1101,9 +1093,12 @@ local function RefreshCityBannersNow()
 			-- Has minefield ?
 			instance.CityIsMined:SetHide( not city:IsMined() )
 
-			-- Has airport ?
-			instance.CityHasAirport:SetHide( not city:IsHasBuilding(GameInfoTypes["BUILDING_AIRPORT"]) )
+			-- Can airlift ?
+			instance.CityCanAirlift:SetHide( not city:CanAirlift() )
 
+			-- Can sealift ?
+			instance.CityCanSealift:SetHide( not city:CanSealift() )
+					
 			-- Has office ?
 			instance.CityHasOffice:SetHide( not city:HasOffice() )
 
@@ -1130,9 +1125,6 @@ local function RefreshCityBannersNow()
 			else
 				instance.CityIsBlockaded:SetText("[ICON_BLOCKADED]")
 			end
-
-			-- Garrisoned ?
-			instance.GarrisonFrame:SetHide( not ( plot:IsVisible( activeTeamID, true ) and city:GetGarrisonedUnit() ) )
 
 			-- Happiness
 			instance.CityIsUnhappy:SetHide(true)
@@ -1312,7 +1304,7 @@ local function RefreshCityBannersNow()
 						instance.Pledge1:SetHide( not pledge or free )
 						instance.Pledge2:SetHide( not free )
 						-- UndeadDevel: include tributing information on City Strength element
-						if plot:IsVisible( activeTeamID ) then
+						if plot:IsVisible( g_activeTeamID ) then
 							--ttText = ttText .. ": [ICON_RANGE_STRENGTH] " .. math_floor(city:GetStrengthValue(true) / 100)
 							local iRange, iIndirect = city:GetBombardRange()
 							if (iIndirect == 1) then
@@ -1336,7 +1328,7 @@ local function RefreshCityBannersNow()
 					instance.CityQuests:SetHide( true )
 					local civInfo = GameInfo.Civilizations[ cityOwner:GetCivilizationType() ]
 
-					if plot:IsVisible( activeTeamID ) then
+					if plot:IsVisible( g_activeTeamID ) then
 						--ttText = ttText .. ": [ICON_RANGE_STRENGTH] " .. math_floor(city:GetStrengthValue(true) / 100)
 						local iRange, iIndirect = city:GetBombardRange()
 						if (iIndirect == 1) then
@@ -1371,7 +1363,7 @@ local function RefreshCityBannersNow()
 				else
 					otherCivAlpha = 0.5
 					otherCivID = g_activeTeam:IsHasMet( originalCityOwner:GetTeam() ) and originalCityOwnerID
-					if (Game.IsOption("GAMEOPTION_ENABLE_VASSALAGE") and not Players[originalCityOwnerID]:IsAlive() and Teams[Players[Game.GetActivePlayer()]:GetTeam()]:GetCurrentEra() >= Game.GetVassalageEnabledEra() and Players[Game.GetActivePlayer()]:CanLiberatePlayer(originalCityOwnerID)) then
+					if (Game.IsOption("GAMEOPTION_ENABLE_VASSALAGE") and not Game.IsOption("GAMEOPTION_NO_VOLUNTARY_VASSALAGE") and not Players[originalCityOwnerID]:IsAlive() and Teams[Players[Game.GetActivePlayer()]:GetTeam()]:GetCurrentEra() >= Game.GetVassalageEnabledEra() and Players[Game.GetActivePlayer()]:CanLiberatePlayer(originalCityOwnerID)) then
 							instance.CivIndicator:LocalizeAndSetToolTip( "TXT_KEY_POPUP_CITY_CAPTURE_INFO_LIBERATE_RESURRECT", originalCityOwner:GetCivilizationShortDescription() )
 						elseif (Players[Game.GetActivePlayer()]:CanLiberatePlayer(originalCityOwnerID)) then
 							instance.CivIndicator:LocalizeAndSetToolTip( "TXT_KEY_POPUP_CITY_CAPTURE_INFO_LIBERATE", originalCityOwner:GetCivilizationShortDescription() )
@@ -1636,26 +1628,6 @@ Events.InitCityRangeStrike.Add( function( cityOwnerID, cityID )
 	end
 end)
 
--------------------
--- On Unit Garrison
-Events.UnitGarrison.Add( function( unitOwnerID, unitID, isGarrisoned )
-	if isGarrisoned then
-		local unitOwner = Players[ unitOwnerID ]
-		local unit = unitOwner and unitOwner:GetUnitByID( unitID )
-		local city = unit and unit:GetGarrisonedCity()
-		return HideGarrisonFrame( city and g_cityBanners[ city:Plot():GetPlotIndex() ], UnitMoving( unitOwnerID, unitID ) )
-	end
-end)
-
------------------------------
--- On Unit Move Queue Changed
-Events.UnitMoveQueueChanged.Add( function( unitOwnerID, unitID, hasRemainingMoves )
-	local unitOwner = Players[ unitOwnerID ]
-	local unit = unitOwner and unitOwner:GetUnitByID( unitID )
-	local city = unit and unit:GetGarrisonedCity()
-	return HideGarrisonFrame( city and g_cityBanners[ city:Plot():GetPlotIndex() ], not hasRemainingMoves )
-end)
-
 ---------------------------
 -- On interface mode change
 Events.InterfaceModeChanged.Add( function( oldInterfaceMode, newInterfaceMode )
@@ -1759,65 +1731,6 @@ Events.GameplaySetActivePlayer.Add( function( activePlayerID, previousActivePlay
 		end
 	end
 end)
-
--------------------------------------------------
--- Hide Garrisson Ring during Animated Combat
--------------------------------------------------
-if gk_mode then
-
-	local function HideGarrisonRing( x, y, hideGarrisonRing )
-
-		local plot = Map_GetPlot( x, y )
-		local city = plot and plot:GetPlotCity()
-		local instance = city and g_cityBanners[ plot:GetPlotIndex() ]
-		return instance and HideGarrisonFrame( instance, hideGarrisonRing or not city:GetGarrisonedUnit() )
-	end
-
-	Events.RunCombatSim.Add( function(
-				attackerPlayerID,
-				attackerUnitID,
-				attackerUnitDamage,
-				attackerFinalUnitDamage,
-				attackerMaxHitPoints,
-				defenderPlayerID,
-				defenderUnitID,
-				defenderUnitDamage,
-				defenderFinalUnitDamage,
-				defenderMaxHitPoints,
-				attackerX,
-				attackerY,
-				defenderX,
-				defenderY,
-				bContinuation)
---print( "CityBanner CombatBegin", attackerX, attackerY, defenderX, defenderY )
-
-		HideGarrisonRing(attackerX, attackerY, true)
-		HideGarrisonRing(defenderX, defenderY, true)
-	end)
-
-	Events.EndCombatSim.Add( function(
-				attackerPlayerID,
-				attackerUnitID,
-				attackerUnitDamage,
-				attackerFinalUnitDamage,
-				attackerMaxHitPoints,
-				defenderPlayerID,
-				defenderUnitID,
-				defenderUnitDamage,
-				defenderFinalUnitDamage,
-				defenderMaxHitPoints,
-				attackerX,
-				attackerY,
-				defenderX,
-				defenderY )
-
---print( "CityBanner CombatEnd", attackerX, attackerY, defenderX, defenderY )
-
-		HideGarrisonRing(attackerX, attackerY, false)
-		HideGarrisonRing(defenderX, defenderY, false)
-	end)
-
-end -- gk_mode
 
 --------------------------------------------------------------
 -- The active player's turn has begun, make sure their range strike icons are correct

@@ -16,11 +16,12 @@
 
 #include "CvDiplomacyRequests.h"
 #include "CvMinorCivAI.h"
+#include "CvGameCoreUtils.h"
 
 
 CvDllPlayer::CvDllPlayer(CvPlayerAI* pPlayer)
-	: m_pPlayer(pPlayer)
-	, m_uiRefCount(1)
+	: m_uiRefCount(1)
+	, m_pPlayer(pPlayer)
 {
 	if(gDLL)
 		gDLL->GetGameCoreLock();
@@ -345,12 +346,14 @@ int CvDllPlayer::GetNumPolicyBranchesFinished() const
 //------------------------------------------------------------------------------
 void CvDllPlayer::Read(FDataStream& kStream)
 {
-	m_pPlayer->Read(kStream);
+	m_pPlayer->Read(CvBufferedReadStream::Get(kStream));
 }
 //------------------------------------------------------------------------------
 void CvDllPlayer::Write(FDataStream& kStream) const
 {
-	m_pPlayer->Write(kStream);
+	CvBufferedWriteStream kBuffered(kStream);
+	m_pPlayer->Write(kBuffered);
+	kBuffered.Flush();
 }
 //------------------------------------------------------------------------------
 FAutoArchive& CvDllPlayer::GetSyncArchive()

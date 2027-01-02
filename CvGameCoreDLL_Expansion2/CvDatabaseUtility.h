@@ -15,6 +15,8 @@
 #pragma once
 #ifndef CVDATABASEUTILITY_H
 
+class Lazy2DArray;
+
 class CvDatabaseUtility
 {
 public:
@@ -31,12 +33,15 @@ public:
 	//! Prepares a cached result given an arbitrary string key
 	Database::Results* PrepareResults(const std::string& strKey, const char* szStmt);
 
+	//! Logs the content packages below the game's Assets folder that can replace this mod's tables
+	static void LogContentPackages();
+
 	//!Allocates an array to count and zero's memory.
 	void InitializeArray(int*& pArray, const size_t count, int iDefault = 0);
 	void InitializeArray(fraction*& pArray, const size_t count, fraction fDefault = 0);
 	void InitializeArray(bool*& pArray, const size_t count, bool bDefault = false);
 	void InitializeArray(float*& pArray, const size_t count, float fDefault = 0.0f);
-	void Initialize2DArray(int**& ppArray, const size_t iCount1, const size_t iCount2, int iDefault = 0);
+	static void Initialize2DArray(int**& ppArray, const size_t iCount1, const size_t iCount2, int iDefault = 0);
 
 	//!Allocates an array to Count(szTableName) and zero's memory.
 	template<typename T>
@@ -45,6 +50,9 @@ void InitializeArray(T*& pArray, const char* szTableName, T default_ = (T)0);
 	bool Initialize2DArray(int**& pArray, const char* szTable1Name, const char* szTable2Name, int iDefault = 0);
 	static void SafeDelete2DArray(int**& pArray);
 
+	//! Points the table at the shared zero table of its shape; see Lazy2DArray (CvInfos.h)
+	void Initialize2DArray(Lazy2DArray& kArray, const char* szTable1Name, const char* szTable2Name);
+	void Initialize2DArray(Lazy2DArray& kArray, size_t iCount1, size_t iCount2);
 
 	//!Allocates an array to Count(szTypeTableName) and initializes to false.
 	//!Then assigns pArray[Type.ID] = true for all resulting rows.
@@ -65,6 +73,8 @@ void InitializeArray(T*& pArray, const char* szTableName, T default_ = (T)0);
 	                              const char* szFilterValue);
 
 	bool PopulateVector(std::vector<int>& pVector, const char* szTypeTableName, const char* szDataTableName, const char* szTypeColumn, const char* szFilterColumn, const char* szFilterValue);
+
+	bool PopulateVectorByValue(vector<int>& pVector, const char* szTypeTableName, const char* szDataTableName, const char* szTypeColumn, const char* szFilterColumn, const char* szFilterValue, const char* szValueColumn, int iVectorSize = 0, int iDefaultValue = 0, const char* szAdditionalCondition = "");
 
 	//!Allocates an array to Count(szTypeTableName) and initializes to 0
 	//!Then assigns pArray[Type.ID] = value for all resulting rows.

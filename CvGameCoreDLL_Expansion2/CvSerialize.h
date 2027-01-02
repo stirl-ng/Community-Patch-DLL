@@ -172,103 +172,105 @@ public:
 	virtual bool hasDelta() const = 0;
 };
 
+// These are intentionally outside of CvSyncVar so that they are compiled once, not once per sync var.
+// MSVC v90 limits the precompiled header size (/Zm), and every member body of a class that exists once per sync var
+// (~1300 of them) is compiled into it once per sync var. Keep such code out of CvSyncVar.
+
+// Logs a sync var mismatch to net_message_debug.log and marks the game as desynced.
+void CvSyncVarLogDesync(const ICvSyncVar& var, const std::string& remoteValue, const std::string& containerContext);
+// Builds the CvSyncVar::debugDump() text. remoteValue is NULL when the remote value is not tracked.
+std::string CvSyncVarDebugDump(const ICvSyncVar& var, const std::vector<std::pair<std::string, std::string> >& callStacks, const std::string& containerContext, const std::string* remoteValue);
+
+// The container's description of a sync var for desync logs (CvCity::debugDump etc.), once per container type.
+template<typename Container>
+std::string CvSyncVarContainerDump(const void* container, const FAutoVariableBase& var)
+{
+	return static_cast<const Container*>(container)->debugDump(var);
+}
+
+// One string per distinct sync var name, shared by every unit, city and player (a copy per object costs 28 bytes plus a
+// heap block for names longer than 15 characters, for each of their ~350-570 sync vars). Called when a sync var is
+// constructed, on the game thread; the string stays at its address for the rest of the process.
+const std::string& CvSyncVarSharedName(const char* name);
+
+// The sync var's name, as a base class declared before ICvSyncVar: bases are built in declaration order, so the name
+// exists before FAutoVariableBase receives it, and it keeps that address for the sync var's lifetime.
+struct CvSyncVarName
+{
+	explicit CvSyncVarName(const char* name)
+		: m_pName(&CvSyncVarSharedName(name))
+	{}
+	const std::string* m_pName;
+};
+
+// Everything a sync var does, once per value type (~50 types) instead of once per sync var. It refers to the synced
+// member of the container directly; CvSyncVar below only finds that member and the container.
 template<typename T>
-class CvSyncVarBase : public ICvSyncVar
+class CvSyncVarBase : private CvSyncVarName, public ICvSyncVar
 {
 public:
 	typedef T ValueType;
+	typedef std::string (*ContainerDumpFn)(const void* container, const FAutoVariableBase& var);
 
-	CvSyncVarBase(const std::string& name, FAutoArchive& owner, const ValueType& value)
-		: ICvSyncVar(name, owner)
+	CvSyncVarBase(const char* name, FAutoArchive& owner, ValueType& value, const void* container, ContainerDumpFn containerDump,
+		bool bApplyRemote)
+		: CvSyncVarName(name)
+		, ICvSyncVar(*m_pName, owner)
 		, m_prevValue(value)
+		, m_value(value)
+		, m_container(container)
+		, m_containerDump(containerDump)
+		, m_bApplyRemote(bApplyRemote)
 	{}
 
 	inline const ValueType& previousValue() const
 	{
 		return m_prevValue;
 	}
-
 	inline ValueType& previousValue()
 	{
 		return m_prevValue;
 	}
-
-private:
-	// This contains the variable's last known value at the time of the most recent
-	// synchronization event. It is compared againstthe most recent value to determine 
-	// if we should send it.
-	ValueType m_prevValue;
-};
-
-template<typename VarTraits>
-class CvSyncVar : public CvSyncVarBase<typename VarTraits::ValueType>
-{
-public:
-	typedef typename VarTraits::ValueType ValueType;
-	typedef typename VarTraits::ContainerType ContainerType;
-	typedef typename VarTraits::SyncVarsType SyncVarsType;
-	std::string nameStr;
-
-#if defined(VPDEBUG)
-	mutable ValueType m_remoteValue;
-#endif
-
-	CvSyncVar()
-		: CvSyncVarBase<ValueType>(nameStr, getContainer().getSyncArchive(), currentValue()),
-		nameStr(VarTraits::name())
-	{}
-	~CvSyncVar() {}
-
-	inline const SyncVarsType& getStorage() const
-	{
-		return VarTraits::GetStorage(*this);
-	}
-	inline SyncVarsType& getStorage() 
-	{
-		return VarTraits::GetStorage(*this);
-	}
-
-	inline const ContainerType& getContainer() const
-	{
-		return getStorage().getContainer();
-	}
-	inline ContainerType& getContainer()
-	{
-		return getStorage().getContainer();
-	}
-
 	inline const ValueType& currentValue() const
 	{
-		return VarTraits::Get(getContainer());
+		return m_value;
 	}
 	inline ValueType& currentValue()
 	{
-		return VarTraits::Get(getContainer());
+		return m_value;
 	}
-
 	inline void updateValue()
 	{
-		this->previousValue() = currentValue();
+		m_prevValue = m_value;
 	}
 
 	// ICvSyncVar Interface
 	virtual bool hasDelta() const
 	{
-		return this->previousValue() != currentValue();
+		return m_prevValue != m_value;
 	}
 
 	// FAutoVariableBase interface
 	virtual void load(FDataStream& loadFrom)
 	{
-		loadFrom >> currentValue();
+		loadFrom >> m_value;
 	}
 	virtual void loadDelta(FDataStream& loadFrom)
 	{
-		load(loadFrom);
+		// Called for a received sync check: take the sender's value, unless the var is compare-only
+		if (m_bApplyRemote)
+		{
+			load(loadFrom);
+		}
+		else
+		{
+			ValueType remoteValue;
+			loadFrom >> remoteValue;
+		}
 	}
 	virtual void save(FDataStream& saveTo) const
 	{
-		saveTo << currentValue();
+		saveTo << m_value;
 	}
 	virtual void saveDelta(FDataStream& saveTo) const
 	{
@@ -285,105 +287,75 @@ public:
 #if defined(VPDEBUG)
 		m_remoteValue = other;
 #endif
-		const bool result = other == currentValue();
-
-		if (!result) {
-			// Deduplication and cascade detection
-			static std::map<std::string, int> s_desyncCountThisTurn;
-			static std::map<int, std::pair<std::string, int> > s_firstDesyncPerTurn;
-			static int s_lastLoggedTurn = -1;
-			
-			int currentTurn = GC.getGame().getGameTurn();
-			
-			// Clear tracking on new turn
-			if (currentTurn != s_lastLoggedTurn)
-			{
-				s_desyncCountThisTurn.clear();
-				s_lastLoggedTurn = currentTurn;
-			}
-			
-			std::string logKey = this->name();
-			int desyncCount = s_desyncCountThisTurn[logKey]++;
-			
-			// Only log first occurrence and a summary after that
-			if (desyncCount == 0)
-			{
-				// Desync logging with available context
-				std::ostringstream logMsg;
-				logMsg << "[DESYNC_DETECTED";
-				
-				// Cascade detection - mark first desync
-				if (s_firstDesyncPerTurn.find(currentTurn) == s_firstDesyncPerTurn.end())
-				{
-					logMsg << " - FIRST";
-					s_firstDesyncPerTurn[currentTurn] = std::make_pair(this->name(), currentTurn);
-				}
-				else
-				{
-					logMsg << " - CASCADE";
-				}
-				
-				logMsg << "] Variable=" << this->name()
-				       << " | Turn=" << currentTurn
-				       << " | Player=" << GC.getGame().getActivePlayer()
-				       << " | Host=" << (gDLL->IsHost() ? "YES" : "NO")
-				       << " | Local=" << FSerialization::toString(currentValue())
-				       << " | Remote=" << FSerialization::toString(other);
-				
-				// Add container-specific context
-				std::string containerContext = getContainer().debugDump(*this);
-				if (!containerContext.empty()) {
-					logMsg << " | Context=" << containerContext;
-				}
-				
-				// Show what first desync was if this is cascading
-				if (s_firstDesyncPerTurn.find(currentTurn) != s_firstDesyncPerTurn.end() &&
-				    s_firstDesyncPerTurn[currentTurn].first != this->name())
-				{
-					logMsg << " | First desync: " << s_firstDesyncPerTurn[currentTurn].first;
-				}
-				
-				gGlobals.getDLLIFace()->netMessageDebugLog(logMsg.str());
-				gGlobals.getGame().setDesynced(true);
-			}
-			else if (desyncCount == 1)
-			{
-				// Log suppression notice once
-				std::ostringstream logMsg;
-				logMsg << "[DESYNC_REPEATED] Variable=" << this->name()
-				       << " | Turn=" << currentTurn
-				       << " (suppressing further duplicates this turn)";
-				gGlobals.getDLLIFace()->netMessageDebugLog(logMsg.str());
-			}
-			// After 2nd occurrence, suppress completely
+		const bool result = other == m_value;
+		if (!result)
+		{
+			CvSyncVarLogDesync(*this, FSerialization::toString(other), m_containerDump(m_container, *this));
 		}
 
 		return result; // Place a conditional breakpoint here to help debug sync errors.
 	}
 	virtual void reset()
 	{
-		currentValue() = this->previousValue() = ValueType();
+		m_value = m_prevValue = ValueType();
 	}
 	virtual const std::string& name() const
 	{
-		return nameStr;
+		return *m_pName;
 	}
 	virtual void setStackTraceRemark()
 	{
 	}
 	virtual std::string debugDump(const std::vector<std::pair<std::string, std::string> >& callStacks) const
 	{
-		std::string result = FAutoVariableBase::debugDump(callStacks);
-		result += std::string("\n") + getContainer().debugDump(*this) + std::string("\n");
 #if !defined(FINAL_RELEASE) || defined(VPDEBUG)
-		result += std::string("local value=") + FSerialization::toString(currentValue()) + "\n";
-		result += std::string("remote value=") + FSerialization::toString(m_remoteValue) + "\n";
+		const std::string remoteValue = FSerialization::toString(m_remoteValue);
+		return CvSyncVarDebugDump(*this, callStacks, m_containerDump(m_container, *this), &remoteValue);
+#else
+		return CvSyncVarDebugDump(*this, callStacks, m_containerDump(m_container, *this), NULL);
 #endif
-		return result;
 	}
 	virtual std::string toString() const
 	{
-		return FSerialization::toString(currentValue());
+		return FSerialization::toString(m_value);
+	}
+
+private:
+	// This contains the variable's last known value at the time of the most recent
+	// synchronization event. It is compared against the most recent value to determine
+	// if we should send it.
+	ValueType m_prevValue;
+	ValueType& m_value;
+	const void* m_container;
+	ContainerDumpFn m_containerDump;
+	// false for SYNC_ARCHIVE_VAR_COMPARE_ONLY: a received sync check reads the sender's value but does not write it
+	bool m_bApplyRemote;
+#if defined(VPDEBUG)
+	mutable ValueType m_remoteValue;
+#endif
+};
+
+// One per sync var: only finds the synced member and its container (VarTraits, from SYNC_ARCHIVE_VAR).
+template<typename VarTraits>
+class CvSyncVar : public CvSyncVarBase<typename VarTraits::ValueType>
+{
+public:
+	typedef typename VarTraits::ValueType ValueType;
+	typedef typename VarTraits::ContainerType ContainerType;
+
+	CvSyncVar()
+		: CvSyncVarBase<ValueType>(VarTraits::name(), container().getSyncArchive(), VarTraits::Get(container()), &container(),
+			&CvSyncVarContainerDump<ContainerType>,
+			VarTraits::SyncVarsType::AppliesRemoteValue(static_cast<const VarTraits*>(NULL)))
+	{}
+	// User-declared, as before: an implicit virtual destructor is defined wherever the class is complete, which makes clang
+	// instantiate every CvSyncVarBase<T> virtual in every file that includes the header.
+	~CvSyncVar() {}
+
+private:
+	inline ContainerType& container()
+	{
+		return VarTraits::GetStorage(*this).getContainer();
 	}
 };
 
@@ -406,20 +378,34 @@ private:
 public:
 	~CvSyncArchive()
 	{
-		destroySyncVars();
+		// m_syncArchive is the container's first member, so its other members are already destroyed here:
+		// free the sync vars without clearDelta(), which reads the current values through them.
+		SAFE_DELETE(m_syncVarsStorage);
+		m_contents.clear();
 	}
 
 	const ContainerType& getContainer() const;
 	ContainerType& getContainer();
 
-	// Call once at initialization in multiplayer
+	// Call once at initialization in multiplayer. The sync vars register themselves in m_contents
+	// while syncVars is constructed, so call destroySyncVars() before constructing a new set.
 	inline void initSyncVars(SyncVars& syncVars)
 	{
 		m_syncVarsStorage = &syncVars;
 	}
 	inline void destroySyncVars()
 	{
-		SAFE_DELETE(m_syncVarsStorage);
+		if (m_syncVarsStorage)
+		{
+			// m_deltas holds pointers to these sync vars and clearDelta() calls them, so do it while they are alive.
+			clearDelta();
+			SAFE_DELETE(m_syncVarsStorage);
+			// ~FAutoVariableBase does not unregister the variable from its archive. Without this, the deleted
+			// sync vars stay in m_contents: a reused archive (players are static) then grows by a full set on
+			// every network game started in the same process, and sync check indices no longer match between
+			// machines.
+			m_contents.clear();
+		}
 	}
 	inline const std::vector<FAutoVariableBase*>& getContents() const
 	{
@@ -478,6 +464,7 @@ public: \
 	const ContainerType& getContainer() const { return m_container; } \
 	ContainerType& getContainer() { return m_container; } \
 	SyncVars(ContainerType& container) : m_container(container) {} \
+	template<typename VarTraits> static inline bool AppliesRemoteValue(const VarTraits*) { return true; } \
 private: \
 	ContainerType& m_container; \
 public:
@@ -487,11 +474,25 @@ public:
 	struct memberName##_Traits { \
 		enum { INDEX = SYNC_ARCHIVE_VAR_NEXT_INDEX }; \
 		typedef memberType ValueType; \
+		static inline const char* name() { return #memberName; } \
+		SYNC_ARCHIVE_VAR_TRAITS_TAIL_(memberName)
+
+// Same as SYNC_ARCHIVE_VAR, but the sync var reports varName as its name() instead of the member name.
+// Use it only where the game identifies a sync var by name.
+#define SYNC_ARCHIVE_VAR_NAMED(memberType, memberName, varName) \
+	struct memberName##_Traits { \
+		enum { INDEX = SYNC_ARCHIVE_VAR_NEXT_INDEX }; \
+		typedef memberType ValueType; \
+		static inline const char* name() { return varName; } \
+		SYNC_ARCHIVE_VAR_TRAITS_TAIL_(memberName)
+
+// Rest of a SYNC_ARCHIVE_VAR traits entry and the member. memberType stays in the macros above, so a type
+// with commas (SYNC_ARCHIVE_VAR_TYPE) is never passed on to another macro.
+#define SYNC_ARCHIVE_VAR_TRAITS_TAIL_(memberName) \
 		typedef ContainerType ContainerType; \
 		typedef CvSyncArchive<ContainerType>::SyncVars SyncVarsType; \
 		static inline const ValueType& Get(const ContainerType& container) { return container.memberName; } \
 		static inline ValueType& Get(ContainerType& container) { return container.memberName; } \
-		static inline const char* name() { return #memberName; } \
 		static inline const SyncVarsType& GetStorage(const CvSyncVar<memberName##_Traits>& var) { \
 			return *reinterpret_cast<const SyncVarsType*>(reinterpret_cast<const char*>(&var) - offsetof(SyncVarsType, memberName)); \
 		} \
@@ -500,6 +501,14 @@ public:
 		} \
 	}; \
 	CvSyncVar<memberName##_Traits> memberName;
+
+// Same as SYNC_ARCHIVE_VAR, but a received sync check only compares the value and does not write it.
+// Use it for counters that the game keeps up to date from other state which is not in the sync check
+// (worked plots, production queues, city-state friendships...): a written value would no longer match
+// that state, and the difference would stay when the state itself agrees again.
+#define SYNC_ARCHIVE_VAR_COMPARE_ONLY(memberType, memberName) \
+	SYNC_ARCHIVE_VAR(memberType, memberName) \
+	static inline bool AppliesRemoteValue(const memberName##_Traits*) { return false; }
 
 // Automagically ends a CvSyncArchive specialization
 #define SYNC_ARCHIVE_END() };

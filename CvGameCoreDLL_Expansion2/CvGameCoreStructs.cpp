@@ -227,6 +227,7 @@ CvCombatInfo& CvCombatInfo::operator=(const CvCombatInfo& rhs)
 	{
 		m_kDamageMembers[i] = rhs.m_kDamageMembers[i];
 	}
+	m_vExtraDamageMembers = rhs.m_vExtraDamageMembers;
 	return (*this);
 }
 
@@ -528,12 +529,24 @@ void CvCombatInfo::setDamageMemberCount(int iDamageMemberCount)
 }
 
 //------------------------------------------------------------------------------------------------
+const std::vector<CvCombatMemberEntry>& CvCombatInfo::getExtraDamageMembers() const
+{
+	return m_vExtraDamageMembers;
+}
+
+//------------------------------------------------------------------------------------------------
+void CvCombatInfo::setExtraDamageMembers(const std::vector<CvCombatMemberEntry>& vExtraDamageMembers)
+{
+	m_vExtraDamageMembers = vExtraDamageMembers;
+}
+
+//------------------------------------------------------------------------------------------------
 // FUNCTION:    CvMissionDefinition::CvMissionDefinition
 //! \brief      Default constructor.
 //------------------------------------------------------------------------------------------------
 CvMissionDefinition::CvMissionDefinition() :
-	m_fMissionTime(0.0f),
 	m_eMissionType(NO_MISSION),
+	m_fMissionTime(0.0f),
 	m_pPlot(NULL),
 	m_pSecondaryPlot(NULL)
 {

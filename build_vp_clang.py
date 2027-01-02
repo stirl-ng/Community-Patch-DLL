@@ -6,13 +6,16 @@ import time
 import tempfile
 from pathlib import Path
 import argparse
-from queue import Queue
 import sys
+import shutil
 
 class Config(Enum):
     Release = 0
     Debug = 1
 
+if 'VS90COMNTOOLS' not in os.environ:
+    sys.exit('VS90COMNTOOLS is not set: Visual C++ 2008 (VC9) is not installed. Use build_vp_clang_sdk.py, or install VC9 with '
+             'install-vc9.ps1 from https://github.com/JohnsterID/vc9-toolset (it sets VS90COMNTOOLS).')
 VS_2008_VARS_BAT = Path(os.environ['VS90COMNTOOLS']).joinpath('vsvars32.bat')
 CORE_DLL = 'CvGameCore_Expansion2'
 PROJECT_DIR = Path().resolve()
@@ -91,6 +94,7 @@ CPP = [
     'CvGameCoreDLL_Expansion2\\Lua\\CvLuaCity.cpp',
     'CvGameCoreDLL_Expansion2\\Lua\\CvLuaDeal.cpp',
     'CvGameCoreDLL_Expansion2\\Lua\\CvLuaEnums.cpp',
+    'CvGameCoreDLL_Expansion2\\Lua\\CvLuaExe.cpp',
     'CvGameCoreDLL_Expansion2\\Lua\\CvLuaFractal.cpp',
     'CvGameCoreDLL_Expansion2\\Lua\\CvLuaGame.cpp',
     'CvGameCoreDLL_Expansion2\\Lua\\CvLuaGameInfo.cpp',
@@ -149,6 +153,10 @@ CPP = [
     'CvGameCoreDLL_Expansion2\\CvDllEraInfo.cpp',
     'CvGameCoreDLL_Expansion2\\CvDllFeatureInfo.cpp',
     'CvGameCoreDLL_Expansion2\\CvDllGame.cpp',
+    'CvGameCoreDLL_Expansion2\\Exe\\CvExe.cpp',
+    'CvGameCoreDLL_Expansion2\\Exe\\CvExeApi.cpp',
+    'CvGameCoreDLL_Expansion2\\Exe\\CvExeBuild.cpp',
+    'CvGameCoreDLL_Expansion2\\Exe\\CvExeSymbols.cpp',
     'CvGameCoreDLL_Expansion2\\CvDllGameAsynch.cpp',
     'CvGameCoreDLL_Expansion2\\CvDllGameDeals.cpp',
     'CvGameCoreDLL_Expansion2\\CvDllGameOptionInfo.cpp',
@@ -191,7 +199,6 @@ CPP = [
     'CvGameCoreDLL_Expansion2\\CvEspionageClasses.cpp',
     'CvGameCoreDLL_Expansion2\\CvEventLog.cpp',
     'CvGameCoreDLL_Expansion2\\CvFlavorManager.cpp',
-    'CvGameCoreDLL_Expansion2\\CvFractal.cpp',
     'CvGameCoreDLL_Expansion2\\CvGame.cpp',
     'CvGameCoreDLL_Expansion2\\CvGameCoreDLL.cpp',
     'CvGameCoreDLL_Expansion2\\CvGameCoreEnumSerialization.cpp',
@@ -257,6 +264,7 @@ CPP = [
     'CvGameCoreDLL_Expansion2\\CvVotingClasses.cpp',
     'CvGameCoreDLL_Expansion2\\CvWonderProductionAI.cpp',
     'CvGameCoreDLL_Expansion2\\CvWorldBuilderMapLoader.cpp',
+    'CvGameCoreDLL_Expansion2\\SqliteLogger.cpp',
 ]
 
 class TaskResult:
@@ -281,24 +289,42 @@ class Task:
         else:
             return None
 
+def default_jobs() -> int:
+    # One compile per logical CPU. Starting every TU at once (~177 clang processes) can exhaust memory
+    # and stall the machine.
+    return max(1, os.cpu_count() or 4)
+
 class TaskMan:
-    pending: Queue
-    def __init__(self):
-        self.pending = Queue()
+    """Runs at most max_jobs processes at a time; the rest wait their turn."""
+    def __init__(self, max_jobs: int = 0):
+        self.max_jobs = max(1, max_jobs or default_jobs())
+        self.queued: list = []
+        self.running: list[Task] = []
+        self.results: list[TaskResult] = []
 
     def spawn(self, commands: typing.Union[str, list[str]], env: typing.Optional[dict[str, str]]=None, shell: bool=False, log:any =None):
-        task = Task(commands, env=env, shell=shell, log=log)
-        self.pending.put(task)
+        self.queued.append((commands, env, shell, log))
+        self._fill()
+
+    def _fill(self):
+        while self.queued and len(self.running) < self.max_jobs:
+            commands, env, shell, log = self.queued.pop(0)
+            self.running.append(Task(commands, env=env, shell=shell, log=log))
 
     def wait(self) -> list[TaskResult]:
-        results: list[TaskResult] = []
-        while not self.pending.empty():
-            task = self.pending.get()
-            if result := task.poll():
-                results.append(result)
-            else:
-                self.pending.put(task)
-        return results
+        while self.running or self.queued:
+            still = []
+            for task in self.running:
+                result = task.poll()
+                if result is not None:
+                    self.results.append(result)
+                else:
+                    still.append(task)
+            self.running = still
+            self._fill()
+            if self.running:
+                time.sleep(0.05)
+        return self.results
 
 def build_cl_config_args(config: Config) -> list[str]:
     args = ['-m32', '-msse3', '/c', '/MD', '/GS', '/EHsc', '/fp:precise', '/Zc:wchar_t', '/Zi', '/FS']
@@ -379,10 +405,11 @@ def build_pch(cl: str, cl_args: str, pch_path: Path, build_dir: Path, log: typin
     end_time = time.time()
     print(f'precompiled header build finished after {end_time - start_time} seconds')
 
-def build_cpps(cl: str, cl_args: str, pch_path: Path, build_dir: Path, log: typing.IO):
+def build_cpps(cl: str, cl_args: str, pch_path: Path, build_dir: Path, log: typing.IO, jobs: int = 0):
     print('building cpps...')
     start_time = time.time()
-    build_tasks = TaskMan()
+    build_tasks = TaskMan(jobs)
+    print(f'running at most {build_tasks.max_jobs} compiles at a time (--jobs)')
     logs: dict[Path, typing.IO] = {}
     try:
         for cpp in CPP:
@@ -445,13 +472,27 @@ def link_dll(link: str, link_args: list[str], build_dir: Path, out_dir: Path, lo
         sys.exit(1)
     print(f'linking dll finished after {end_time - start_time} seconds')
 
+def warn_if_32bit_linker(config: Config):
+    """The Release build links with LTO, which needs more memory than a 32-bit lld-link.exe can use."""
+    linker = shutil.which('lld-link.exe')
+    if config != Config.Release or linker is None:
+        return
+    with open(linker, 'rb') as f:
+        header = f.read(4096)
+    pe = int.from_bytes(header[0x3c:0x40], 'little')
+    if header[pe + 4:pe + 6] == b'\x4c\x01':  # IMAGE_FILE_MACHINE_I386
+        print(f'WARNING: {linker} is 32-bit; the Release (LTO) link can run out of memory. '
+              'Put a 64-bit LLVM (C:\\Program Files\\LLVM\\bin) first in PATH.')
+
 arg_parser = argparse.ArgumentParser(description='Build VP.')
 arg_parser.add_argument('--config', type=str, default='debug', choices=['release', 'debug'])
+arg_parser.add_argument('-j', '--jobs', type=int, default=default_jobs(), help=f'concurrent compiles (default: {default_jobs()}, one per logical CPU)')
 args = arg_parser.parse_args()
 config = Config.Release if args.config == 'release' else Config.Debug
 
 cl = 'clang-cl.exe'
 link = 'lld-link.exe'
+warn_if_32bit_linker(config)
 build_dir = PROJECT_DIR.joinpath(BUILD_DIR[config])
 out_dir = PROJECT_DIR.joinpath(PROJECT_DIR, OUT_DIR[config])
 cl_args = ' '.join(build_cl_config_args(config))
@@ -464,7 +505,7 @@ try:
     update_commit_id(log)
     build_clang_cpp(cl, cl_args, build_dir, log)
     build_pch(cl, cl_args, pch_path, build_dir, log)
-    build_cpps(cl, cl_args, pch_path, build_dir, log)
+    build_cpps(cl, cl_args, pch_path, build_dir, log, jobs=args.jobs)
     link_dll(link, link_args, build_dir, out_dir, log)
 finally:
     log.close()

@@ -33,6 +33,7 @@
 #include "CvCitySpecializationAI.h"
 #include "CvEnumMapSerialization.h"
 #include "CvDllNetMessageExt.h"
+#include "SqliteLoggerRegistrations.h"
 
 #include "CvDllUnit.h"
 
@@ -109,6 +110,8 @@ CvTeam::CvTeam()
 //	--------------------------------------------------------------------------------
 CvTeam::~CvTeam()
 {
+	SCRIPTING_UID_INVALIDATE_NOW();
+	
 	uninit();
 
 	delete m_pTeamTechs;
@@ -198,6 +201,8 @@ void CvTeam::uninit()
 	m_iBestPossibleRoute = NO_ROUTE;
 	m_iNumMinorCivsAttacked = 0;
 	m_iBuildingDefenseModifier = 0;
+	m_iNumRevealedPlots = 0;
+	m_iMaxNumRevealedPlots = 0;
 
 	m_bMapCentering = false;
 	m_bHasTechForWorldCongress = false;
@@ -241,6 +246,7 @@ void CvTeam::uninit()
 	m_eID = NO_TEAM;
 
 	m_members.clear();
+	m_uiVisibilityHash = 0;
 	m_bIsMinorTeam = false;
 	m_bIsObserverTeam = false;
 	m_iCorporationsEnabledCount = 0;
@@ -844,6 +850,7 @@ void CvTeam::doTurn()
 		GetTeamTechs()->SetNoTradeTech(((TechTypes)iI), false);
 	}
 
+	UpdateXPFromExploration();
 	testCircumnavigated();
 
 	for(int iMinorLoop = MAX_MAJOR_CIVS; iMinorLoop < MAX_CIV_PLAYERS; iMinorLoop++)
@@ -985,6 +992,43 @@ void CvTeam::DoMinorCivTech()
 			}
 		}
 	}
+}
+
+void CvTeam::UpdateXPFromExploration()
+{
+	// Nothing to be done
+	if (m_iNumRevealedPlots <= m_iMaxNumRevealedPlots)
+		return;
+
+	// Add XP to all units of this team
+	int iTotalPlots = GC.getMap().numPlots();
+	const CivsList& veMembers = getPlayers();
+	for (CivsList::const_iterator it = veMembers.begin(); it != veMembers.end(); ++it)
+	{
+		PlayerTypes eLoopPlayer = *it;
+		CvPlayer& kLoopPlayer = GET_PLAYER(eLoopPlayer);
+		if (!kLoopPlayer.isAlive())
+			continue;
+
+		int iLoop = 0;
+		for (CvUnit* pLoopUnit = kLoopPlayer.firstUnit(&iLoop); pLoopUnit != NULL; pLoopUnit = kLoopPlayer.nextUnit(&iLoop))
+		{
+			int iXPFromExploration = pLoopUnit->getUnitInfo().GetXPFromExploration();
+			if (iXPFromExploration == 0)
+				continue;
+
+			int iCurrentXPTimes100 = iXPFromExploration * 100 * m_iMaxNumRevealedPlots / iTotalPlots;
+			int iNewXPTimes100 = iXPFromExploration * 100 * m_iNumRevealedPlots / iTotalPlots;
+			int iXPChange = iNewXPTimes100 - iCurrentXPTimes100;
+			if (iXPChange != 0)
+			{
+				pLoopUnit->changeExperienceTimes100(iXPChange);
+			}
+		}
+	}
+
+	// Save the new max number
+	m_iMaxNumRevealedPlots = m_iNumRevealedPlots;
 }
 
 //	--------------------------------------------------------------------------------
@@ -1223,6 +1267,52 @@ void CvTeam::DoDeclareWar(PlayerTypes eOriginatingPlayer, bool bAggressor, TeamT
 	if (isAtWar(eTeam) && GET_TEAM(eTeam).isAtWar(GetID()))
 		return;
 
+	// stats.db: log the declaration now, before the code below cancels the friendships and pacts that explain it
+	if (MOD_SQLITE_LOGGING)
+	{
+		const char* szCause = "AGGRESSION";
+		PlayerTypes eThirdCiv = NO_PLAYER;
+		if (bDefensivePact)
+		{
+			szCause = "DEFENSIVE_PACT";
+			if (eDefensivePactTeam != NO_TEAM)
+				eThirdCiv = GET_TEAM(eDefensivePactTeam).getLeaderID();
+		}
+		else if (bMinorAllyPact)
+		{
+			szCause = "MINOR_ALLY";
+			if (eOriginatingPlayer != NO_PLAYER && GET_PLAYER(eOriginatingPlayer).isMinorCiv())
+				eThirdCiv = GET_PLAYER(eOriginatingPlayer).GetMinorCivAI()->GetAlly();
+		}
+		else if (!bAggressor && GetMaster() != NO_TEAM)
+		{
+			szCause = "VASSAL_OBLIGATION";
+			eThirdCiv = GET_TEAM(GetMaster()).getLeaderID();
+		}
+
+		const std::vector<PlayerTypes>& vOurTeam = getPlayers();
+		const std::vector<PlayerTypes>& vTheirTeam = GET_TEAM(eTeam).getPlayers();
+		for (size_t i = 0; i < vOurTeam.size(); i++)
+		{
+			const CvPlayer& kOurPlayer = GET_PLAYER(vOurTeam[i]);
+			if (!kOurPlayer.isAlive())
+				continue;
+
+			for (size_t j = 0; j < vTheirTeam.size(); j++)
+			{
+				const CvPlayer& kTheirPlayer = GET_PLAYER(vTheirTeam[j]);
+				if (!kTheirPlayer.isAlive())
+					continue;
+
+				const char* szDetail = szCause;
+				if (bAggressor && !bDefensivePact && !bMinorAllyPact && kOurPlayer.isMajorCiv() && kTheirPlayer.isMajorCiv() && kOurPlayer.GetDiplomacyAI()->IsDoFAccepted(vTheirTeam[j]))
+					szDetail = "BACKSTAB";
+
+				LogDiplomacyEvent(vOurTeam[i], vTheirTeam[j], "DECLARED_WAR", szDetail, eThirdCiv);
+			}
+		}
+	}
+
 	SetWonLatestWar(eTeam, false);
 	GET_TEAM(eTeam).SetWonLatestWar(GetID(), false);
 
@@ -1363,7 +1453,7 @@ void CvTeam::DoDeclareWar(PlayerTypes eOriginatingPlayer, bool bAggressor, TeamT
 			if (GET_PLAYER(eLoopPlayer).isAlive() && GET_PLAYER(eLoopPlayer).getTeam() == eTeam)
 			{
 				// Loop through all (living) players on the attacker's team - diplo penalty!
-				for (int iPlayerLoop2 = 0; iPlayerLoop < MAX_MAJOR_CIVS; iPlayerLoop++)
+				for (int iPlayerLoop2 = 0; iPlayerLoop2 < MAX_MAJOR_CIVS; iPlayerLoop2++)
 				{
 					PlayerTypes eLoopPlayer2 = (PlayerTypes)iPlayerLoop2;
 
@@ -2115,6 +2205,16 @@ void CvTeam::DoMakePeace(PlayerTypes eOriginatingPlayer, bool bPacifier, TeamTyp
 	if (!isAtWar(eTeam))
 		return;
 
+	// stats.db: the recursive calls below (vassals and City-State allies following this peace) pass bIgnoreVassalsAndAllies
+	if (MOD_SQLITE_LOGGING)
+	{
+		PlayerTypes eThirdCiv = NO_PLAYER;
+		if (eOriginatingPlayer != NO_PLAYER && GET_PLAYER(eOriginatingPlayer).getTeam() != GetID() && GET_PLAYER(eOriginatingPlayer).getTeam() != eTeam)
+			eThirdCiv = eOriginatingPlayer;
+
+		LogDiplomacyEventTeams(GetID(), eTeam, "MADE_PEACE", bIgnoreVassalsAndAllies ? "FOLLOWED_ALLY" : "TREATY", eThirdCiv);
+	}
+
 	if (MOD_EVENTS_WAR_AND_PEACE) 
 	{
 		GAMEEVENTINVOKE_HOOK(GAMEEVENT_MakePeace, eOriginatingPlayer, eTeam, bPacifier);
@@ -2166,6 +2266,11 @@ void CvTeam::DoMakePeace(PlayerTypes eOriginatingPlayer, bool bPacifier, TeamTyp
 			}
 		}
 	}
+
+	// Both of us have now made a peace treaty. Keep track of this in case either one breaks the agreement
+	int iCurrentTurn = GC.getGame().getGameTurn();
+	SetTurnMadePeaceTreatyWithTeam(eTeam, iCurrentTurn);
+	kTeam.SetTurnMadePeaceTreatyWithTeam(GetID(), iCurrentTurn);
 
 	vector<TeamTypes> veFirstPlayerAllies;
 	vector<TeamTypes> veSecondPlayerAllies;
@@ -2306,11 +2411,6 @@ void CvTeam::DoMakePeace(PlayerTypes eOriginatingPlayer, bool bPacifier, TeamTyp
 		GC.getMap().verifyUnitValidPlot();
 	}
 
-	// Both of us have now made a peace treaty. Keep track of this in case either one breaks the agreement
-	int iCurrentTurn = GC.getGame().getElapsedGameTurns();
-	SetTurnMadePeaceTreatyWithTeam(eTeam, iCurrentTurn);
-	kTeam.SetTurnMadePeaceTreatyWithTeam(GetID(), iCurrentTurn);
-
 	// Update interface
 	TeamTypes eActiveTeam = GC.getGame().getActiveTeam();
 	if (eActiveTeam == GetID() || eActiveTeam == eTeam)
@@ -2406,8 +2506,29 @@ void CvTeam::DoMakePeace(PlayerTypes eOriginatingPlayer, bool bPacifier, TeamTyp
 				}
 				else
 				{
-					locString = Localization::Lookup("TXT_KEY_MISC_YOU_MADE_PEACE_WITH_DETAILED");
-					locString << strTheirTeamName.GetCString();
+					int iDisengagementTurns = /*2*/ GD_INT_GET(PEACE_DISENGAGEMENT_TURNS);
+					if ((IsAllowsOpenBordersToTeam(eTeam) && GET_TEAM(eTeam).IsAllowsOpenBordersToTeam(GetID())) || iDisengagementTurns <= 0)
+					{
+						locString = Localization::Lookup("TXT_KEY_MISC_YOU_MADE_PEACE_WITH_DETAILED_NO_DISENGAGEMENT");
+						locString << strTheirTeamName.GetCString();
+					}
+					else
+					{
+						if (GET_TEAM(eTeam).IsAllowsOpenBordersToTeam(GetID()))
+						{
+							locString = Localization::Lookup("TXT_KEY_MISC_YOU_MADE_PEACE_WITH_DETAILED_THEIR_DISENGAGEMENT");
+						}
+						else if (IsAllowsOpenBordersToTeam(eTeam))
+						{
+							locString = Localization::Lookup("TXT_KEY_MISC_YOU_MADE_PEACE_WITH_DETAILED_OUR_DISENGAGEMENT");
+						}
+						else
+						{
+							locString = Localization::Lookup("TXT_KEY_MISC_YOU_MADE_PEACE_WITH_DETAILED");
+						}
+						locString << strTheirTeamName.GetCString();
+						locString << iDisengagementTurns;
+					}
 					locString << strFirstPlayerAllyInformation;
 					locString << strSecondPlayerAllyInformation;
 				}
@@ -2428,8 +2549,29 @@ void CvTeam::DoMakePeace(PlayerTypes eOriginatingPlayer, bool bPacifier, TeamTyp
 				}
 				else
 				{
-					locString = Localization::Lookup("TXT_KEY_MISC_YOU_MADE_PEACE_WITH_DETAILED");
-					locString << strOurTeamName.GetCString();
+					int iDisengagementTurns = /*2*/ GD_INT_GET(PEACE_DISENGAGEMENT_TURNS);
+					if ((GET_TEAM(eTeam).IsAllowsOpenBordersToTeam(GetID()) && IsAllowsOpenBordersToTeam(eTeam)) || iDisengagementTurns <= 0)
+					{
+						locString = Localization::Lookup("TXT_KEY_MISC_YOU_MADE_PEACE_WITH_DETAILED_NO_DISENGAGEMENT");
+						locString << strOurTeamName.GetCString();
+					}
+					else
+					{
+						if (IsAllowsOpenBordersToTeam(eTeam))
+						{
+							locString = Localization::Lookup("TXT_KEY_MISC_YOU_MADE_PEACE_WITH_DETAILED_THEIR_DISENGAGEMENT");
+						}
+						else if (GET_TEAM(eTeam).IsAllowsOpenBordersToTeam(GetID()))
+						{
+							locString = Localization::Lookup("TXT_KEY_MISC_YOU_MADE_PEACE_WITH_DETAILED_OUR_DISENGAGEMENT");
+						}
+						else
+						{
+							locString = Localization::Lookup("TXT_KEY_MISC_YOU_MADE_PEACE_WITH_DETAILED");
+						}
+						locString << strOurTeamName.GetCString();
+						locString << iDisengagementTurns;
+					}
 					locString << strFirstPlayerAllyInformation;
 					locString << strSecondPlayerAllyInformation;
 				}
@@ -3152,6 +3294,8 @@ bool CvTeam::addPlayer(PlayerTypes eID)
 		bPlayerAdded = true;
 	}
 
+	GET_PLAYER(eID).SetTeamVisibilityHash(static_cast<int>(m_uiVisibilityHash));
+
 	updateTeamStatus();
 	return bPlayerAdded;
 }
@@ -3168,6 +3312,26 @@ void CvTeam::removePlayer(PlayerTypes eID)
 const std::vector<PlayerTypes>& CvTeam::getPlayers()
 {
 	return m_members;
+}
+
+/// Hash of this team's visibility counts and revealed plots (sum of CvPlot::GetVisibilityHash)
+/// Mirrored in each member's m_iTeamVisibilityHash, so the MP sync check catches a visibility split between machines
+uint CvTeam::GetVisibilityHash() const
+{
+	return m_uiVisibilityHash;
+}
+
+void CvTeam::SetVisibilityHash(uint uiHash)
+{
+	m_uiVisibilityHash = uiHash;
+	for (std::vector<PlayerTypes>::const_iterator it = m_members.begin(); it != m_members.end(); ++it)
+		GET_PLAYER(*it).SetTeamVisibilityHash(static_cast<int>(uiHash));
+}
+
+void CvTeam::ChangeVisibilityHash(uint uiChange)
+{
+	if (uiChange != 0)
+		SetVisibilityHash(m_uiVisibilityHash + uiChange);
 }
 
 bool CvTeam::isMember(PlayerTypes eID) const
@@ -3533,33 +3697,74 @@ bool CvTeam::isCityWorkingChange()	const
 //	--------------------------------------------------------------------------------
 void CvTeam::changeCityWorkingChange(int iChange)
 {
-	if(iChange != 0)
+	if (iChange != 0)
 	{
-		for (int iPlayer = 0; iPlayer < MAX_PLAYERS; iPlayer++) {
-			CvPlayer& kLoopPlayer = GET_PLAYER((PlayerTypes)iPlayer);
-			if (kLoopPlayer.isAlive()) {
-				if (kLoopPlayer.getTeam() == GetID()) {
-					CvCity* pLoopCity = NULL;
-					int iLoop = 0;
-		
-					for (pLoopCity = kLoopPlayer.firstCity(&iLoop); pLoopCity != NULL; pLoopCity = kLoopPlayer.nextCity(&iLoop)) {
-						int iOldPlots = pLoopCity->GetNumWorkablePlots();
-						int iNewPlots = pLoopCity->GetNumWorkablePlots(iChange);
-			
-						for (int iI = std::min(iOldPlots, iNewPlots); iI < std::max(iOldPlots, iNewPlots); ++iI) {
-							CvPlot* pLoopPlot = iterateRingPlots(pLoopCity->getX(), pLoopCity->getY(), iI);
+		std::vector<std::pair<CvCity*, int>> vReleasedCitizens;
 
-							if (pLoopPlot) {
-								pLoopPlot->changeCityRadiusCount(iChange);
-								pLoopPlot->changePlayerCityRadiusCount(kLoopPlayer.GetID(), iChange);
-							}
-						}
+		const std::vector<PlayerTypes>& vPlayers = getPlayers();
+		for (size_t iPlayer = 0; iPlayer < vPlayers.size(); iPlayer++)
+		{
+			CvPlayer& kLoopPlayer = GET_PLAYER(vPlayers[iPlayer]);
+			if (!kLoopPlayer.isAlive())
+				continue;
+
+			int iLoop = 0;
+			for (CvCity* pLoopCity = kLoopPlayer.firstCity(&iLoop); pLoopCity != NULL; pLoopCity = kLoopPlayer.nextCity(&iLoop))
+			{
+				int iOldPlots = pLoopCity->GetNumWorkablePlots();
+				int iNewPlots = pLoopCity->GetNumWorkablePlots(iChange);
+				int iReleased = 0;
+
+				CvCityCitizens* pCitizens = pLoopCity->GetCityCitizens();
+
+				// Release citizens and forced assignments before shrinking the range
+				for (int iI = iNewPlots; iI < iOldPlots; ++iI)
+				{
+					CvPlot* pLoopPlot = pCitizens->GetCityPlotFromIndex(iI);
+					if (!pLoopPlot)
+						continue;
+
+					if (pCitizens->IsForcedWorkingPlot(pLoopPlot))
+						pCitizens->SetForcedWorkingPlot(pLoopPlot, false);
+
+					if (pCitizens->IsWorkingPlot(pLoopPlot))
+					{
+						pCitizens->SetWorkingPlot(pLoopPlot, false, CvCity::YIELD_UPDATE_LOCAL);
+						iReleased++;
+					}
+
+					if (pLoopPlot->getOwningCityOverride() == pLoopCity)
+						pLoopPlot->setOwningCityOverride(NULL);
+				}
+
+				if (iReleased > 0)
+					vReleasedCitizens.push_back(std::make_pair(pLoopCity, iReleased));
+
+				// Each newly covered or uncovered plot changes its city coverage count by one
+				int iRadiusChange = iNewPlots > iOldPlots ? 1 : -1;
+
+				for (int iI = std::min(iOldPlots, iNewPlots); iI < std::max(iOldPlots, iNewPlots); ++iI)
+				{
+					CvPlot* pLoopPlot = iterateRingPlots(pLoopCity->getX(), pLoopCity->getY(), iI);
+					if (pLoopPlot)
+					{
+						pLoopPlot->changeCityRadiusCount(iRadiusChange);
+						pLoopPlot->changePlayerCityRadiusCount(kLoopPlayer.GetID(), iRadiusChange);
 					}
 				}
 			}
 		}
 
-		m_iCityWorkingChange = (m_iCityWorkingChange + iChange);
+		// Apply the team modifier after processing all affected cities
+		m_iCityWorkingChange += iChange;
+
+		// Reassign released citizens after the new range is active
+		for (size_t iI = 0; iI < vReleasedCitizens.size(); ++iI)
+		{
+			CvCityCitizens* pCitizens = vReleasedCitizens[iI].first->GetCityCitizens();
+			for (int iJ = 0; iJ < vReleasedCitizens[iI].second; ++iJ)
+				pCitizens->DoAddBestCitizenFromUnassigned(CvCity::YIELD_UPDATE_GLOBAL);
+		}
 	}
 }
 
@@ -3752,7 +3957,6 @@ int CvTeam::getTechShareCount(int iIndex) const
 {
 	PRECONDITION(iIndex >= 0, "iIndex is expected to be non-negative (invalid Index)");
 	PRECONDITION(iIndex < MAX_TEAMS, "iIndex is expected to be within maximum bounds (invalid Index)");
-	if(iIndex < 0 || iIndex >= MAX_TEAMS) return 0; // as set in reset()
 	return m_aiTechShareCount[iIndex];
 }
 
@@ -3769,7 +3973,6 @@ void CvTeam::changeTechShareCount(int iIndex, int iChange)
 {
 	PRECONDITION(iIndex >= 0, "iIndex is expected to be non-negative (invalid Index)");
 	PRECONDITION(iIndex < MAX_TEAMS, "iIndex is expected to be within maximum bounds (invalid Index)");
-	if(iIndex < 0 || iIndex >= MAX_TEAMS) return;
 	if(iChange != 0)
 	{
 		m_aiTechShareCount[iIndex] = (m_aiTechShareCount[iIndex] + iChange);
@@ -4066,6 +4269,11 @@ void CvTeam::makeHasMet(TeamTypes eIndex, bool bSuppressMessages)
 		return;
 
 	m_abHasMet[eIndex] = true;
+
+	// stats.db: the reciprocal makeHasMet() call follows this one; log the pair once
+	if (!GET_TEAM(eIndex).isHasMet(GetID()))
+		LogDiplomacyEventTeams(GetID(), eIndex, "MET");
+
 	SetTurnTeamMet(eIndex, GC.getGame().getGameTurn());
 
 	updateTechShare();
@@ -4318,11 +4526,36 @@ void CvTeam::setAtWar(TeamTypes eIndex, bool bNewValue, bool bAggressorPacifier)
 	if (eIndex == GetID())
 		return;
 
+	vector<PlayerTypes> vOurTeam = getPlayers();
+	vector<PlayerTypes> vTheirTeam = GET_TEAM(eIndex).getPlayers();
+
+	// If this is the first team out of the two to make peace, set recent war scores for Diplo AI
+	if (!bNewValue && isAtWar(eIndex) && GET_TEAM(eIndex).isAtWar(GetID()))
+	{
+		for (size_t i = 0; i < vOurTeam.size(); i++)
+		{
+			PlayerTypes eLoopPlayer = vOurTeam[i];
+			CvPlayer& kLoopPlayer = GET_PLAYER(eLoopPlayer);
+
+			if (kLoopPlayer.isAlive())
+			{
+				for (size_t j = 0; j < vTheirTeam.size(); j++)
+				{
+					PlayerTypes eLoopPlayer2 = vTheirTeam[j];
+					CvPlayer& kLoopPlayer2 = GET_PLAYER(eLoopPlayer2);
+
+					if (kLoopPlayer2.isAlive())
+					{
+						kLoopPlayer.SetMostRecentWarScore(eLoopPlayer2, kLoopPlayer.GetWarScore(eLoopPlayer2), false);
+						kLoopPlayer2.SetMostRecentWarScore(eLoopPlayer, kLoopPlayer2.GetWarScore(eLoopPlayer), false);
+					}
+				}
+			}
+		}
+	}
+
 	m_abAggressorPacifier[eIndex] = bAggressorPacifier;
 	m_abAtWar[eIndex] = bNewValue;
-
-	vector<PlayerTypes> vOurTeam= getPlayers();
-	vector<PlayerTypes> vTheirTeam= GET_TEAM(eIndex).getPlayers();
 
 	if (bNewValue)
 	{
@@ -4384,7 +4617,7 @@ void CvTeam::setAtWar(TeamTypes eIndex, bool bNewValue, bool bAggressorPacifier)
 				// Create any units we captured, now that we own the destination
 				for (uint uiCaptureIndex = 0; uiCaptureIndex < kCaptureUnitList.size(); ++uiCaptureIndex)
 				{
-					pLoopUnit->createCaptureUnit(kCaptureUnitList[uiCaptureIndex], true);
+					CvUnit::createCaptureUnit(kCaptureUnitList[uiCaptureIndex], true);
 				}
 			}
 		}
@@ -4639,6 +4872,7 @@ void CvTeam::SetHasEmbassyAtTeam(TeamTypes eIndex, bool bNewValue)
 	if(HasEmbassyAtTeam(eIndex) != bNewValue)
 	{
 		m_abEmbassy[eIndex] = bNewValue;
+		LogDiplomacyEventTeams(GetID(), eIndex, bNewValue ? "OPENED_EMBASSY" : "CLOSED_EMBASSY");
 		bool bRevealPlots = false;
 
 		// find capital of team
@@ -4788,7 +5022,8 @@ void CvTeam::EvacuateDiplomatsAtTeam(TeamTypes eIndex)
 //	--------------------------------------------------------------------------------
 bool CvTeam::IsAllowsOpenBordersToTeam(TeamTypes eIndex) const
 {
-	if (eIndex < 0 || eIndex >= MAX_TEAMS) return false;
+	if (eIndex < 0 || eIndex >= MAX_TEAMS)
+		return false;
 
 	// We always have open borders with ourselves
 	if (GetID() == eIndex)
@@ -4808,11 +5043,14 @@ bool CvTeam::IsAllowsOpenBordersToTeam(TeamTypes eIndex) const
 //	--------------------------------------------------------------------------------
 void CvTeam::SetAllowsOpenBordersToTeam(TeamTypes eIndex, bool bNewValue)
 {
-	if (eIndex < 0 || eIndex >= MAX_TEAMS) return;
+	ASSERT(eIndex >= 0 && eIndex < MAX_TEAMS, "Invalid eIndex index");
+	if (eIndex < 0 || eIndex >= MAX_TEAMS)
+		return;
 
 	if (IsAllowsOpenBordersToTeam(eIndex) != bNewValue)
 	{
 		m_abOpenBorders[eIndex] = bNewValue;
+		LogDiplomacyEventTeams(GetID(), eIndex, bNewValue ? "OPENED_BORDERS" : "CLOSED_BORDERS");
 
 		for (int iPlayerLoop = 0; iPlayerLoop < MAX_PLAYERS; iPlayerLoop++)
 		{
@@ -4828,6 +5066,34 @@ void CvTeam::SetAllowsOpenBordersToTeam(TeamTypes eIndex, bool bNewValue)
 			DLLUI->setDirty(Score_DIRTY_BIT, true);
 		}
 	}
+}
+
+//	--------------------------------------------------------------------------------
+int CvTeam::GetRemainingDisengagementTurns(TeamTypes eIndex) const
+{
+	// No disengagement when at war
+	if (isAtWar(eIndex))
+		return -1;
+
+	// Never made peace before?
+	int iGameTurn = GC.getGame().getGameTurn();
+	int iPeaceTreatyTurn = GetTurnMadePeaceTreatyWithTeam(eIndex);
+	if (iPeaceTreatyTurn < 0)
+		return -1;
+
+	// Disengagement turns > 0?
+	int iDisengagementTurns = /*2*/ GD_INT_GET(PEACE_DISENGAGEMENT_TURNS);
+	if (iDisengagementTurns <= 0)
+		return -1;
+
+	// Already expired?
+	int iTurnDifference = iGameTurn - iPeaceTreatyTurn;
+	if (iTurnDifference > iDisengagementTurns)
+		return -1;
+
+	// This function is called whenever the game turn number changes.
+	// A return value of 0 means the game will teleport out any units that are where they shouldn't be!
+	return iDisengagementTurns - iTurnDifference;
 }
 
 
@@ -4846,7 +5112,12 @@ void CvTeam::SetHasDefensivePact(TeamTypes eIndex, bool bNewValue)
 	PRECONDITION(eIndex >= 0, "eIndex is expected to be non-negative (invalid Index)");
 	PRECONDITION(eIndex < MAX_TEAMS, "eIndex is expected to be within maximum bounds (invalid Index)");
 
+	const bool bPactChanged = (m_abDefensivePact[eIndex] != bNewValue);
 	m_abDefensivePact[eIndex] = bNewValue;
+
+	// stats.db: pacts are set on both teams in turn; the first call still sees the partner's flag at the old value
+	if (bPactChanged && eIndex != GetID() && GET_TEAM(eIndex).IsHasDefensivePact(GetID()) != bNewValue)
+		LogDiplomacyEventTeams(GetID(), eIndex, bNewValue ? "DEFENSIVE_PACT" : "ENDED_DEFENSIVE_PACT");
 
 	if ((GetID() == GC.getGame().getActiveTeam()) || (eIndex == GC.getGame().getActiveTeam()))
 	{
@@ -4958,6 +5229,7 @@ void CvTeam::SetHasResearchAgreement(TeamTypes eIndex, bool bNewValue)
 	if(IsHasResearchAgreement(eIndex) != bNewValue)
 	{
 		m_abResearchAgreement[eIndex] = bNewValue;
+		LogDiplomacyEventTeams(GetID(), eIndex, bNewValue ? "RESEARCH_AGREEMENT" : "ENDED_RESEARCH_AGREEMENT");
 
 		if((GetID() == GC.getGame().getActiveTeam()) || (eIndex == GC.getGame().getActiveTeam()))
 		{
@@ -4981,6 +5253,7 @@ void CvTeam::CancelResearchAgreement(TeamTypes eIndex)
 	if (IsHasResearchAgreement(eIndex))
 	{
 		m_abResearchAgreement[eIndex] = false;
+		LogDiplomacyEventTeams(GetID(), eIndex, "ENDED_RESEARCH_AGREEMENT", "CANCELLED");
 	}
 }
 
@@ -5879,6 +6152,22 @@ void CvTeam::ChangeBuildingDefenseModifier(int iChange)
 	}
 }
 
+int CvTeam::GetNumRevealedPlots() const
+{
+	return m_iNumRevealedPlots;
+}
+
+void CvTeam::ChangeNumRevealedPlots(int iChange)
+{
+	m_iNumRevealedPlots += iChange;
+	ASSERT(m_iNumRevealedPlots >= 0 && m_iNumRevealedPlots <= GC.getMap().numPlots());
+}
+
+int CvTeam::GetMaxNumRevealedPlots() const
+{
+	return m_iMaxNumRevealedPlots;
+}
+
 //	--------------------------------------------------------------------------------
 /// See if there are any Small Awards we've just accomplished
 void CvTeam::DoTestSmallAwards()
@@ -6085,6 +6374,7 @@ void CvTeam::setHasTech(TechTypes eIndex, bool bNewValue, PlayerTypes ePlayer, b
 		return;
 	}
 
+	int iChange = (bNewValue) ? 1 : -1;
 	if(GetTeamTechs()->HasTech(eIndex) != bNewValue)
 	{
 		if (MOD_ENABLE_ACHIEVEMENTS)
@@ -6100,11 +6390,9 @@ void CvTeam::setHasTech(TechTypes eIndex, bool bNewValue, PlayerTypes ePlayer, b
 			}
 		}
 
-		if(pkTechInfo->IsRepeat())
+		if (pkTechInfo->IsRepeat())
 		{
-			processTech(eIndex, 1);
 			GetTeamTechs()->IncrementTechCount(eIndex);
-
 			GetTeamTechs()->SetResearchProgress(eIndex, 0, ePlayer);
 
 			// Repeating techs are good for score!
@@ -6416,11 +6704,13 @@ void CvTeam::setHasTech(TechTypes eIndex, bool bNewValue, PlayerTypes ePlayer, b
 			}
 		}
 
-		processTech(eIndex, ((bNewValue) ? 1 : -1), bNoBonus);
+		// Process tech effects after removing the completed tech from the research queue.
+		// Otherwise, instant Science can recursively complete a repeatable tech.
+		processTech(eIndex, iChange, bNoBonus);
 
-		// process resources that are now improved
 		if (!pkTechInfo->IsRepeat())
 		{
+			// process resources that are now improved
 			const int iNumPlots = GC.getMap().numPlots();
 			for (int iPlotLoop = 0; iPlotLoop < iNumPlots; iPlotLoop++)
 			{
@@ -7251,12 +7541,16 @@ void CvTeam::setHasTech(TechTypes eIndex, bool bNewValue, PlayerTypes ePlayer, b
 			{
 				if (GC.getGame().isFinalInitialized())
 				{
-					if(GET_PLAYER(ePlayer).isHuman(ISHUMAN_AI_TECH_CHOICE))
+					if(GET_PLAYER(ePlayer).GetPlayerTechs()->IsResearch() && (GET_PLAYER(ePlayer).GetPlayerTechs()->GetCurrentResearch() == NO_TECH))
 					{
-						if(GET_PLAYER(ePlayer).GetPlayerTechs()->IsResearch() && (GET_PLAYER(ePlayer).GetPlayerTechs()->GetCurrentResearch() == NO_TECH))
+						if (GET_PLAYER(ePlayer).isHuman(ISHUMAN_AI_TECH_CHOICE))
 						{
 							strBuffer = GetLocalizedText("TXT_KEY_MISC_WHAT_TO_RESEARCH_NEXT");
 							GET_PLAYER(ePlayer).chooseTech(0, strBuffer, eIndex);
+						}
+						else
+						{
+							GET_PLAYER(ePlayer).AI_chooseResearch();
 						}
 					}
 				}
@@ -7273,7 +7567,7 @@ void CvTeam::setHasTech(TechTypes eIndex, bool bNewValue, PlayerTypes ePlayer, b
 						pEspionage->BuildStealableTechList((PlayerTypes)ui);
 
 						// if the player is out of techs to steal, set their number of stealable techs to zero
-						if(pEspionage->m_aaPlayerStealableTechList[ui].size() == 0)
+						if(pEspionage->m_aaPlayerStealableTechList[ui].empty())
 						{
 							pEspionage->m_aiNumTechsToStealList[ui] = 0;
 						}
@@ -7289,6 +7583,18 @@ void CvTeam::setHasTech(TechTypes eIndex, bool bNewValue, PlayerTypes ePlayer, b
 			{
 				GET_PLAYER((PlayerTypes) iPlayerLoop).CalculateNetHappiness();
 			}
+		}
+
+		ICvEngineScriptSystem1* pkScriptSystem = gDLL->GetScriptSystem();
+		if (pkScriptSystem)
+		{
+			CvLuaArgsHandle args(3);
+			args->Push(GetID());
+			args->Push(eIndex);
+			args->Push(iChange);
+
+			bool bResult = false;
+			LuaSupport::CallHook(pkScriptSystem, "TeamTechResearched", args.get(), bResult);
 		}
 
 		if (GC.getGame().isFinalInitialized())
@@ -8055,7 +8361,7 @@ void CvTeam::processTech(TechTypes eTech, int iChange, bool bNoBonus)
 						{
 							UnitAITypes eZuluImpiAI = pkcUnitEntry->GetDefaultUnitAIType();
 							CvUnit* pZuluImpi = kPlayer.initUnit(eZuluImpi, pLoopUnit->getX(), pLoopUnit->getY(), eZuluImpiAI);
-							pZuluImpi->convert(pLoopUnit, true);
+							pZuluImpi->convert(pLoopUnit, true, false);
 						}
 					}
 				}
@@ -8265,18 +8571,6 @@ void CvTeam::processTech(TechTypes eTech, int iChange, bool bNoBonus)
 				}
 			}
 		}
-	}
-
-	ICvEngineScriptSystem1* pkScriptSystem = gDLL->GetScriptSystem();
-	if(pkScriptSystem)
-	{
-		CvLuaArgsHandle args(3);
-		args->Push(GetID());
-		args->Push(eTech);
-		args->Push(iChange);
-
-		bool bResult = false;
-		LuaSupport::CallHook(pkScriptSystem, "TeamTechResearched", args.get(), bResult);
 	}
 
 	// End game!
@@ -9113,6 +9407,8 @@ void CvTeam::Serialize(Team& team, Visitor& visitor)
 	visitor(team.m_iBestPossibleRoute);
 	visitor(team.m_iNumMinorCivsAttacked);
 	visitor(team.m_iBuildingDefenseModifier);
+	visitor(team.m_iNumRevealedPlots);
+	visitor(team.m_iMaxNumRevealedPlots);
 
 	visitor(team.m_bMapCentering);
 	visitor(team.m_bHasTechForWorldCongress);
@@ -9382,7 +9678,8 @@ bool CvTeam::canEndAllVassal()
 // Can we end our vassalage with eTeam?
 bool CvTeam::canEndVassal(TeamTypes eTeam) const
 {
-	if (eTeam == NO_TEAM || eTeam == GetID()) return false;
+	if (eTeam == NO_TEAM || eTeam == GetID())
+		return false;
 	
 	// Can't end a vassalage if we're not the vassal of eTeam.
 	if (!IsVassal(eTeam))
@@ -9477,6 +9774,8 @@ void CvTeam::DoEndVassal(TeamTypes eTeam, bool bPeaceful, bool bSuppressNotifica
 {
 	if (eTeam == NO_TEAM || eTeam == GetID() || !IsVassal(eTeam))
 		return;
+
+	LogDiplomacyEventTeams(GetID(), eTeam, "ENDED_VASSALAGE", bPeaceful ? "PEACEFUL" : "REBELLION");
 
 	// What does it mean when we break vassalage
 	for (int iOurPlayerLoop = 0; iOurPlayerLoop < MAX_CIV_PLAYERS; iOurPlayerLoop++)
@@ -9740,6 +10039,12 @@ bool CvTeam::canBecomeVassal(TeamTypes eTeam, bool bIgnoreAlreadyVassal) const
 		return false;
 	}
 
+	// Voluntary Vassalage is disabled
+	if (!isAtWar(eTeam) && GC.getGame().isOption(GAMEOPTION_NO_VOLUNTARY_VASSALAGE))
+	{
+		return false;
+	}
+
 	// Have to have met eTeam
 	if(!isHasMet(eTeam))
 	{
@@ -9852,6 +10157,8 @@ void CvTeam::DoBecomeVassal(TeamTypes eTeam, bool bVoluntary, PlayerTypes eOrigi
 	if(!canBecomeVassal(eTeam, /*bIgnoreAlreadyVassal*/ true))
 		return;
 
+	LogDiplomacyEventTeams(GetID(), eTeam, "BECAME_VASSAL", bVoluntary ? "VOLUNTARY" : "CAPITULATED");
+
 	// Immediately cancel all Defensive Pacts!
 	for (int iTeamLoop = 0; iTeamLoop < MAX_TEAMS; iTeamLoop++)
 	{
@@ -9888,8 +10195,10 @@ void CvTeam::DoBecomeVassal(TeamTypes eTeam, bool bVoluntary, PlayerTypes eOrigi
 		PlayerTypes eLoopPlayer = (PlayerTypes) iPlayerLoop;
 		if (GET_PLAYER(eLoopPlayer).isAlive())
 		{
-			if(GET_PLAYER(eLoopPlayer).getTeam() == GetID()) aVassalTeam.push_back(eLoopPlayer);
-			if(GET_PLAYER(eLoopPlayer).getTeam() == eTeam) aMasterTeam.push_back(eLoopPlayer);
+			if(GET_PLAYER(eLoopPlayer).getTeam() == GetID())
+				aVassalTeam.push_back(eLoopPlayer);
+			if(GET_PLAYER(eLoopPlayer).getTeam() == eTeam)
+				aMasterTeam.push_back(eLoopPlayer);
 		}
 	}
 

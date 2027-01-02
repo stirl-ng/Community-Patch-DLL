@@ -17,10 +17,12 @@
 #include "CvDllCity.h"
 
 #include "CvGameTextMgr.h"
+#include "CvGameCoreUtils.h"
+#include "Exe/CvExe.h"
 
 CvDllGame::CvDllGame(CvGame* pGame)
-	: m_pGame(pGame)
-	, m_uiRefCount(1)
+	: m_uiRefCount(1)
+	, m_pGame(pGame)
 {
 	if(gDLL)
 		gDLL->GetGameCoreLock();
@@ -143,9 +145,6 @@ void CvDllGame::CycleUnits(bool bClear, bool bForward, bool bWorkers)
 void CvDllGame::DoGameStarted()
 {
 	m_pGame->DoGameStarted();
-
-	if (MOD_BIN_HOOKS)
-		InitExeStuff();
 }
 //------------------------------------------------------------------------------
 void CvDllGame::EndTurnTimerReset()
@@ -299,6 +298,8 @@ void CvDllGame::GetTurnTimerData(float& fCurTurnTime, float& fTurnStartTime)
 //------------------------------------------------------------------------------
 void CvDllGame::Init(HandicapTypes eHandicap)
 {
+	// Before the engine builds this game's map
+	Exe::TryReleaseTerrainReserve();
 	m_pGame->init(eHandicap);
 }
 //------------------------------------------------------------------------------
@@ -494,6 +495,7 @@ void CvDllGame::UnitIsMoving()
 //------------------------------------------------------------------------------
 void CvDllGame::Update()
 {
+	Exe::AnnounceTunerAfterLoad();
 	m_pGame->update();
 }
 //------------------------------------------------------------------------------
@@ -509,12 +511,17 @@ void CvDllGame::UpdateTestEndTurn()
 //------------------------------------------------------------------------------
 void CvDllGame::Read(FDataStream& kStream)
 {
-	m_pGame->Read(kStream);
+	// Before the load allocates the game's data and the engine builds its map
+	Exe::TryReleaseTerrainReserve();
+	m_pGame->Read(CvBufferedReadStream::Begin(kStream));
+	Exe::OnGameLoaded();
 }
 //------------------------------------------------------------------------------
 void CvDllGame::Write(FDataStream& kStream) const
 {
-	m_pGame->Write(kStream);
+	CvBufferedWriteStream kBuffered(kStream);
+	m_pGame->Write(kBuffered);
+	kBuffered.Flush();
 #ifdef EA_EVENT_GAME_SAVE // Paz - set m_bSavedOnce = true AFTER the first save
 	m_pGame->SetGameEventsSaveGame(true);
 #endif
@@ -522,17 +529,22 @@ void CvDllGame::Write(FDataStream& kStream) const
 //------------------------------------------------------------------------------
 void CvDllGame::ReadSupportingClassData(FDataStream& kStream)
 {
-	m_pGame->ReadSupportingClassData(kStream);
+	m_pGame->ReadSupportingClassData(CvBufferedReadStream::Get(kStream));
+	CvBufferedReadStream::End();
 }
 //------------------------------------------------------------------------------
 void CvDllGame::WriteSupportingClassData(FDataStream& kStream) const
 {
-	m_pGame->WriteSupportingClassData(kStream);
+	CvBufferedWriteStream kBuffered(kStream);
+	m_pGame->WriteSupportingClassData(kBuffered);
+	kBuffered.Flush();
 }
 //------------------------------------------------------------------------------
 void CvDllGame::WriteReplay(FDataStream& kStream) const
 {
-	m_pGame->writeReplay(kStream);
+	CvBufferedWriteStream kBuffered(kStream);
+	m_pGame->writeReplay(kBuffered);
+	kBuffered.Flush();
 }
 //------------------------------------------------------------------------------
 bool CvDllGame::CanMoveUnitTo(ICvUnit1* pUnit, ICvPlot1* pPlot) const
@@ -584,105 +596,4 @@ bool CvDllGame::GetGreatWorkAudio(int GreatWorkIndex, char* strSound, int length
 void CvDllGame::SetLastTurnAICivsProcessed()
 {
 	m_pGame->SetLastTurnAICivsProcessed();
-}
-//------------------------------------------------------------------------------
-bool endsWith(const char* str, const char* ending)
-{
-	size_t str_len = strlen(str);
-	size_t ending_len = strlen(ending);
-	return str_len >= ending_len && !strcmp(str + str_len - ending_len, ending);
-}
-void CvDllGame::InitExeStuff()
-{
-	// Runtime interoperability layer for multiplayer synchronization features
-	// 
-	// This function establishes communication with the host application to enable
-	// enhanced multiplayer functionality through standard Windows API calls.
-	// Implementation varies by binary variant to ensure compatibility across
-	// different game configurations and platforms.
-	//
-	// The system provides access to internal game state variables that are
-	// necessary for advanced multiplayer coordination features, particularly
-	// for host-controlled synchronization operations.
-	//
-	// todo: support additional binary variants (dx9, tablet)
-	// todo: enhanced error handling and logging
-	// todo: optimize memory usage patterns
-	CvBinType binType;
-
-	char moduleName[1024];
-	if (!GetModuleFileName(NULL, moduleName, sizeof(moduleName)))
-	{
-		// todo: log error (GetLastError)
-		binType = BIN_UNKNOWN;
-	}
-	else if (endsWith(moduleName, "CivilizationV.exe"))
-		binType = BIN_DX9;
-	else if (endsWith(moduleName, "CivilizationV_DX11.exe"))
-		binType = BIN_DX11;
-	else if (endsWith(moduleName, "CivilizationV_Tablet.exe"))
-		binType = BIN_TABLET;
-	else
-	{
-		// todo: log moduleName
-		binType = BIN_UNKNOWN;
-	}
-
-	m_pGame->SetExeBinType(binType);
-
-#ifdef WIN32
-	if (binType == BIN_DX11 || binType == BIN_DX9 || binType == BIN_TABLET)
-	{
-		DWORD baseAddr = (DWORD) GetModuleHandleA(NULL);
-		DWORD headersOffset = 0x400000;
-		DWORD totalOffset = baseAddr - headersOffset;
-
-		DWORD wantForceResyncAddr = 0;
-		if (binType == BIN_DX11)
-		{
-			wantForceResyncAddr = 0x02dd2f68;
-		}
-		else if (binType == BIN_DX9)
-		{
-			wantForceResyncAddr = 0x02dc2d78;
-		}
-		else if (binType == BIN_TABLET)
-		{
-			wantForceResyncAddr = 0x02dd4f60;
-		}
-
-		if (wantForceResyncAddr != 0)
-		{
-			int* s_wantForceResync = reinterpret_cast<int*>(wantForceResyncAddr + totalOffset);
-			m_pGame->SetExeWantForceResyncPointer(s_wantForceResync);
-		}
-	}
-#endif
-
-	/*{
-	    // the very basic example of how to fill something with NOPs
-		DWORD old_protect;
-		DWORD hookLocation = 0x51e031;
-		DWORD hookResultAddress = hookLocation + totalOffset;
-		if (VirtualProtect((void*)(hookResultAddress), 16, PAGE_EXECUTE_READWRITE, &old_protect))
-		{
-			*(unsigned char*)(hookResultAddress) = 0x90;
-			*(unsigned char*)(hookResultAddress + 1) = 0x90;
-			*(unsigned char*)(hookResultAddress + 2) = 0x90;
-			*(unsigned char*)(hookResultAddress + 3) = 0x90;
-			*(unsigned char*)(hookResultAddress + 4) = 0x90;
-			*(unsigned char*)(hookResultAddress + 5) = 0x90;
-			*(unsigned char*)(hookResultAddress + 6) = 0x90;
-			*(unsigned char*)(hookResultAddress + 7) = 0x90;
-			*(unsigned char*)(hookResultAddress + 8) = 0x90;
-			*(unsigned char*)(hookResultAddress + 9) = 0x90;
-			*(unsigned char*)(hookResultAddress + 10) = 0x90;
-			*(unsigned char*)(hookResultAddress + 11) = 0x90;
-			*(unsigned char*)(hookResultAddress + 12) = 0x90;
-			*(unsigned char*)(hookResultAddress + 13) = 0x90;
-			*(unsigned char*)(hookResultAddress + 14) = 0x90;
-			*(unsigned char*)(hookResultAddress + 15) = 0x90;
-			VirtualProtect((void*)(hookResultAddress), 16, old_protect, &old_protect);
-		}
-	}*/
 }

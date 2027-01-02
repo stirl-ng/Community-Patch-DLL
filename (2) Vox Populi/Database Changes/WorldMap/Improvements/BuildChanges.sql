@@ -19,6 +19,54 @@ UPDATE Builds
 SET PrereqTech = 'TECH_DYNAMITE'
 WHERE Type = 'BUILD_WELL';
 
+INSERT INTO Unit_Builds
+	(UnitType, BuildType)
+SELECT
+	Type, 'BUILD_FISHING_BOATS_NO_KILL'
+FROM Units
+WHERE Class = 'UNITCLASS_WORKER';
+
+UPDATE Builds
+SET
+	Time = 400,
+	SeaOnly = 1,
+	ShowInPedia = 1,
+	ShowInTechTree = 1
+WHERE Type = 'BUILD_FISHING_BOATS_NO_KILL';
+
+-- Only the Work Boat had this, and it's deleted; a modded Work Boat can use the worker builds
+DELETE FROM Builds WHERE Type = 'BUILD_FISHING_BOATS';
+
+-- Lake resources use a slower build
+INSERT INTO Unit_Builds
+	(UnitType, BuildType)
+SELECT
+	Type, 'BUILD_FISHING_BOATS_LAKE'
+FROM Units
+WHERE Class = 'UNITCLASS_WORKER';
+
+INSERT INTO Unit_Builds
+	(UnitType, BuildType)
+SELECT
+	Type, 'BUILD_SALTWORKS'
+FROM Units
+WHERE Class = 'UNITCLASS_WORKER';
+
+INSERT INTO Unit_Builds
+	(UnitType, BuildType)
+SELECT
+	Type, 'BUILD_OFFSHORE_PLATFORM'
+FROM Units
+WHERE Class = 'UNITCLASS_WORKER';
+
+UPDATE Builds
+SET
+	Help = NULL,
+	Kill = 0,
+	Time = 800,
+	CanBeEmbarked = 1
+WHERE Type = 'BUILD_OFFSHORE_PLATFORM';
+
 -- Worker repair actions
 UPDATE Builds
 SET
