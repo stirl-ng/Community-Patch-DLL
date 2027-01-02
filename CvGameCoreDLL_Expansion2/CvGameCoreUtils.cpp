@@ -44,6 +44,12 @@ const char* ShortenFilePath(const char* szFile)
 	return szFile;
 }
 
+// An open dialog stops the whole game until someone clicks it. The launcher always sets this variable.
+bool IsUnattendedGame()
+{
+	return getenv("CIV_LLM_PORT") != NULL;
+}
+
 // CvAssertDlg and CvPreconditionDlg implementation
 #ifdef CVASSERT_ENABLE
 #ifdef WIN32
@@ -170,6 +176,13 @@ bool CvAssertDlg(const char* expr, const char* szFile, unsigned int uiLine, bool
 
 	// Update statistics
 	g_AssertTracker.UpdateStats(assertKey);
+
+	// It is in CvAssert.log now. Do as the dialog's OK does: continue, and do not report it again.
+	if (IsUnattendedGame())
+	{
+		bIgnoreAlways = true;
+		return false;
+	}
 
 #if defined(VPRELEASE_ERRORMSG)
 	if (GC.getGame().isReallyNetworkMultiPlayer())
@@ -384,10 +397,12 @@ void CvPreconditionDlg(const char* expr, const char* szFile, unsigned int uiLine
 #endif
 
 	SetPreconditionFired();
+	g_AssertTracker.LogAssert(expr, szFile, uiLine, msg);
 
 	// Show dialog
-	MessageBoxA(NULL, szBuffer, "Error",
-		MB_OK | MB_ICONERROR | MB_SYSTEMMODAL | MB_SETFOREGROUND);
+	if (!IsUnattendedGame())
+		MessageBoxA(NULL, szBuffer, "Error",
+			MB_OK | MB_ICONERROR | MB_SYSTEMMODAL | MB_SETFOREGROUND);
 
 #else // VPRELEASE_ERRORMSG
 	bool bIgnoreAlways = false;

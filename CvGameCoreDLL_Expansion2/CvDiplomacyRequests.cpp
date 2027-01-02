@@ -17,8 +17,20 @@
 #include "CvDealAI.h"
 #endif
 
+#include "CvDealClasses.h"
+#include "CvGameCoreUtils.h"
+#include "PipeDiplomacy.h"
+
 // Include this after all other headers.
 #include "LintFree.h"
+
+void CvDiplomacyRequests::ShowLeaderMessage(PlayerTypes eFromPlayer, DiploUIStateTypes eDiploType, const char* pszMessage, LeaderheadAnimationTypes eAnimationType, int iExtraGameData)
+{
+	if (IsUnattendedGame())
+		PipeDiplomacy::Say(eFromPlayer, eDiploType, pszMessage, eAnimationType, iExtraGameData);
+	else
+		gDLL->GameplayDiplomacyAILeaderMessage(eFromPlayer, eDiploType, pszMessage, eAnimationType, iExtraGameData);
+}
 
 ///
 template<typename RequestT, typename Visitor>
@@ -166,6 +178,9 @@ void CvDiplomacyRequests::Update(void)
 //	Called from within CvPlayer at the beginning of the turn
 void CvDiplomacyRequests::BeginTurn(void)
 {
+	if (IsUnattendedGame() && m_ePlayer == GC.getGame().getActivePlayer())
+		PipeDiplomacy::Expire();
+
 	if (m_aRequests.size() > 0)
 	{
 		// JdH: change requests to notifications
@@ -407,7 +422,7 @@ foundRequest:
 		eDiploType = DIPLO_UI_STATE_BLANK_DISCUSSION;
 	}
 	m_eRequestActiveFromPlayer = eFrom;
-	gDLL->GameplayDiplomacyAILeaderMessage(eFrom, eDiploType, requestIter->m_strMessage, requestIter->m_eAnimationType, requestIter->m_iExtraGameData);
+	CvDiplomacyRequests::ShowLeaderMessage(eFrom, eDiploType, requestIter->m_strMessage, requestIter->m_eAnimationType, requestIter->m_iExtraGameData);
 	m_aRequests.erase(requestIter);
 	//GC.GetEngineUserInterface()->setDirty(GameData_DIRTY_BIT, true);
 }
@@ -423,7 +438,9 @@ void CvDiplomacyRequests::ActivateAllFrom(PlayerTypes eFromPlayer)
 //	Send the request immediately
 void CvDiplomacyRequests::Send(PlayerTypes eFromPlayer, DiploUIStateTypes eDiploType, const char* pszMessage, LeaderheadAnimationTypes eAnimationType, int iExtraGameData /*= -1*/)
 {
-	gDLL->GameplayDiplomacyAILeaderMessage(eFromPlayer, eDiploType, pszMessage, eAnimationType, iExtraGameData);
+	CvDiplomacyRequests::ShowLeaderMessage(eFromPlayer, eDiploType, pszMessage, eAnimationType, iExtraGameData);
+	if (IsUnattendedGame())
+		return; // no screen is open, so nothing would ever complete the request
 	m_eRequestActiveFromPlayer = eFromPlayer;
 	m_bRequestActive = true;
 }
@@ -576,6 +593,11 @@ void CvDiplomacyRequests::SendDealRequest(PlayerTypes eFromPlayer, PlayerTypes e
 		// Deals must currently happen on the active player's turn...
 		if(GC.getGame().getActivePlayer() == eToPlayer)
 		{
+			if (IsUnattendedGame())
+			{
+				PipeDiplomacy::Offer(eFromPlayer, *pkDeal, eDiploType, pszMessage, eAnimationType);
+				return;
+			}
 			CvInterfacePtr<ICvDeal1> pDeal = GC.WrapDealPointer(pkDeal);
 			GC.GetEngineUserInterface()->SetScratchDeal(pDeal.get());
 			SendRequest(eFromPlayer, eToPlayer, eDiploType, pszMessage, eAnimationType, -1);

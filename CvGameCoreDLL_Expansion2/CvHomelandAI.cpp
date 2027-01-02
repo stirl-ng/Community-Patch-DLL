@@ -17,6 +17,7 @@
 #include "cvStopWatch.h"
 #include "CvTypes.h"
 #include "CvMilitaryAI.h"
+#include "PipeViews.h"
 
 // must be included after all other headers
 #include "LintFree.h"
@@ -254,7 +255,7 @@ bool IsUnfriendlyTerritory(TeamTypes eTeam, const CvPlot* pPlot, const CvUnit* p
 	return false;
 }
 
-CvPlot* CvHomelandAI::GetBestExploreTarget(const CvUnit* pUnit, int iMaxTurns) const
+CvPlot* CvHomelandAI::GetBestExploreTarget(const CvUnit* pUnit, int iMaxTurns, bool bIgnoreDanger) const
 {
 	if (!pUnit)
 		return NULL;
@@ -429,7 +430,7 @@ CvPlot* CvHomelandAI::GetBestExploreTarget(const CvUnit* pUnit, int iMaxTurns) c
 		int iTotalScore = iPlotScore - iNearbyPenalty + iMovesLeftBonus - iPathLengthPenalty;
 
 		//careful with plots that are too dangerous
-		if (reachablePlot->iMovesLeft <= GD_INT_GET(MOVE_DENOMINATOR))
+		if (!bIgnoreDanger && reachablePlot->iMovesLeft <= GD_INT_GET(MOVE_DENOMINATOR))
 		{
 			int iAcceptableDanger = pUnit->GetCurrHitPoints() / 2;
 			int iDanger = pUnit->GetDanger(pEvalPlot);
@@ -750,13 +751,22 @@ void CvHomelandAI::PlotExplorerMoves()
 	for(CHomelandUnitArray::iterator it = m_CurrentMoveUnits.begin(); it != m_CurrentMoveUnits.end(); ++it)
 	{
 		CvUnit* pUnit = m_pPlayer->getUnit(it->GetID());
+		const bool bPlayerWantsExploring = pUnit->IsAutomated() && m_pPlayer->isHuman(ISHUMAN_AI_UNITS) && IsUnattendedGame();
 		//try multiple times in case an explorer targets a near plot and doesn't use up all movement
 		int iFailsafe = 0;
 		while (pUnit->canMove() && ++iFailsafe<10)
 			if (ExecuteExplorerMoves(pUnit))
 				break;
 
-		if (pUnit->canMove())
+		//in games that the launcher started, a unit that is only held up for now (by an enemy, say) waits
+		//for the next turn and keeps exploring. It asks for orders when there is nothing new left to find.
+		if (bPlayerWantsExploring && (pUnit->canMove() || !pUnit->IsAutomated()) && !pUnit->isDelayedDeath() &&
+			!pUnit->isPromotionReady() && PipeViews::HasSomethingToExplore(pUnit))
+		{
+			pUnit->SetAutomateType(AUTOMATE_EXPLORE);
+			UnitProcessed(pUnit->GetID());
+		}
+		else if (pUnit->canMove())
 		{
 			//must be stuck ...
 			if (pUnit->IsAutomated())

@@ -71,6 +71,8 @@ public:
 
 	// LLM Pipe Integration
 	void HandlePipeCommand(const std::string& command);
+	std::string GetHelloJson() const;
+	void SendGameOverToPipe();
 	void SendTurnStartToPipe();
 	void SendActivePlayerTurnStartToPipe();
 	void SendTurnCompleteToPipe();
@@ -80,8 +82,8 @@ public:
 	void SendPopupToPipe(const CvPopupInfo& kPopup);
 	void AddPopupWithPipe(const CvPopupInfo& kPopup);
 	void SendRawMessageToPipe(const char* szMessage);
-	void SendDiplomaticMessageToPipe(PlayerTypes ePlayer, DiploUIStateTypes eDiploUIState, const char* szLeaderMessage, LeaderheadAnimationTypes eAction, int iData1, const CvDeal* pDeal = NULL);
 	void SendTechResearchedToPipe(PlayerTypes ePlayer, TechTypes eTech, bool bPartial);
+	void SendTurnEndCancelledToPipe(const CvUnit* pUnit, const char* szReason);
 	GameStatePipe& GetGameStatePipe() { return m_kGameStatePipe; }
 
 	// Goody hut reward choice (BUTTONPOPUP_CHOOSE_GOODY_HUT_REWARD). The UI popup is dismissed in Lua;
@@ -265,6 +267,7 @@ public:
 	bool circumnavigationAvailable() const;
 
 	void DoFromUIDiploEvent(FromUIDiploEventTypes eEvent, PlayerTypes eAIPlayer, int iArg1, int iArg2);
+	void DoUIDiploEventHook(FromUIDiploEventTypes eEvent, PlayerTypes eAIPlayer, int iArg1, int iArg2);
 
 	// Diplomacy Victory
 	void DoInitDiploVictory();
@@ -718,6 +721,7 @@ public:
 	void BuildCannotPerformActionHelpText(CvString* toolTipSink, const char* strTextKey, const char* strExtraKey1 = "", const char* strExtraKey2 = "", int iValue = -666) const;
 
 	bool allUnitAIProcessed() const;
+	bool IsForceEndingTurn() const;
 
 	bool hasTurnTimerExpired(PlayerTypes playerID);
 	void TurnTimerSync(float fCurTurnTime, float fTurnStartTime);
@@ -1036,7 +1040,6 @@ protected:
 
 	void testExtendedGame();
 
-	bool IsForceEndingTurn() const;
 	void SetForceEndingTurn(bool bValue);
 
 	void DoCacheMapScoreMod();

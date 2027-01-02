@@ -83,6 +83,10 @@ public:
 #endif
 	static bool HasActiveDiploRequestWithHuman(PlayerTypes eSourcePlayer);
 
+	// What a leader says to the active player. Opens the leader screen, or only goes to the pipe in a game
+	// without a person, where nobody could close the screen and the game would wait for that forever.
+	static void ShowLeaderMessage(PlayerTypes eFromPlayer, DiploUIStateTypes eDiploType, const char* pszMessage, LeaderheadAnimationTypes eAnimationType, int iExtraGameData = -1);
+
 	//---------------------------------------PROTECTED MEMBER VARIABLES---------------------------------
 protected:
 #if defined(MOD_ACTIVE_DIPLOMACY)

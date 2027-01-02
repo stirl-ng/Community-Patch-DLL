@@ -29,6 +29,9 @@
 #include "CvMinorCivAI.h"
 #include "CvDiplomacyAI.h"
 #include "CvNotifications.h"
+#include "PipeDecisions.h"
+#include "PipeDiplomacy.h"
+#include "PipeViews.h"
 #include "CvAdvisorCounsel.h"
 #include "CvAdvisorRecommender.h"
 #include "CvWorldBuilderMapLoader.h"
@@ -1336,6 +1339,63 @@ void CvGame::SendActivePlayerTurnStartToPipe()
 }
 
 //	--------------------------------------------------------------------------------
+// The first line of each connection to the Game Server. It carries the turn state, because events
+// from before the connection are gone.
+std::string CvGame::GetHelloJson() const
+{
+	PlayerTypes eActivePlayer = getActivePlayer();
+	bool bTurnActive = eActivePlayer != NO_PLAYER && GET_PLAYER(eActivePlayer).isTurnActive() && !gDLL->HasSentTurnComplete();
+
+	std::ostringstream payload;
+	payload << "{\"type\":\"hello\",\"protocol\":2";
+	payload << ",\"game_id\":" << CvPreGame::mapRandomSeed();
+	payload << ",\"player_id\":" << static_cast<int>(eActivePlayer);
+	payload << ",\"turn\":" << getGameTurn();
+	payload << ",\"turn_active\":" << (bTurnActive ? "true" : "false");
+	payload << "}";
+	return payload.str();
+}
+
+//	--------------------------------------------------------------------------------
+// The game has a winner, or the human player is out. Carries the final standings.
+void CvGame::SendGameOverToPipe()
+{
+	if (!m_kGameStatePipe.IsRunning())
+		return;
+
+	std::ostringstream payload;
+	payload << "{\"type\":\"game_over\"";
+	payload << ",\"game_id\":" << CvPreGame::mapRandomSeed();
+	payload << ",\"turn\":" << getGameTurn();
+	payload << ",\"winner_team\":" << static_cast<int>(getWinner());
+	CvVictoryInfo* pkVictoryInfo = getVictory() != NO_VICTORY ? GC.getVictoryInfo(getVictory()) : NULL;
+	if (pkVictoryInfo)
+		payload << ",\"victory_type\":\"" << PipeJson::Escape(pkVictoryInfo->GetType()) << "\"";
+
+	payload << ",\"players\":[";
+	bool bFirst = true;
+	for (int iPlayer = 0; iPlayer < MAX_MAJOR_CIVS; ++iPlayer)
+	{
+		const CvPlayer& kPlayer = GET_PLAYER(static_cast<PlayerTypes>(iPlayer));
+		if (!kPlayer.isEverAlive())
+			continue;
+		if (!bFirst) payload << ",";
+		bFirst = false;
+		payload << "{\"player_id\":" << iPlayer;
+		payload << ",\"team\":" << static_cast<int>(kPlayer.getTeam());
+		payload << ",\"civ\":\"" << PipeJson::Escape(kPlayer.getCivilizationShortDescription()) << "\"";
+		payload << ",\"is_human\":" << (kPlayer.isHuman() ? "true" : "false");
+		payload << ",\"alive\":" << (kPlayer.isAlive() ? "true" : "false");
+		payload << ",\"score\":" << kPlayer.GetScore();
+		payload << ",\"cities\":" << kPlayer.getNumCities() << "}";
+	}
+	payload << "]}";
+
+	m_kGameStatePipe.SendMessage(payload.str());
+	m_kGameStatePipe.Log("Sent game_over for turn %d, winner team %d", getGameTurn(), static_cast<int>(getWinner()));
+}
+
+//	--------------------------------------------------------------------------------
 void CvGame::SendTurnStartToPipe()
 {
 	if (!m_kGameStatePipe.IsRunning())
@@ -1347,7 +1407,6 @@ void CvGame::SendTurnStartToPipe()
 	std::ostringstream payload;
 	payload << "{\"type\":\"turn_start\"";
 	payload << ",\"game_id\":" << CvPreGame::mapRandomSeed();
-	payload << ",\"session_id\":" << m_kGameStatePipe.GetSessionId();
 	payload << ",\"player_id\":" << static_cast<int>(eActivePlayer);
 	payload << ",\"turn\":" << getGameTurn();
 	if (eActivePlayer != NO_PLAYER)
@@ -1443,8 +1502,8 @@ void CvGame::SendTurnStartToPipe()
 	m_kGameStatePipe.SendMessage(payload.str());
 	m_iLastTurnStartTurn = getGameTurn();
 	m_eLastTurnStartPlayer = eActivePlayer;
-	m_kGameStatePipe.Log("Sent turn_start for turn %d, player %d, game_id=%u, session_id=%u",
-		getGameTurn(), static_cast<int>(eActivePlayer), CvPreGame::mapRandomSeed(), m_kGameStatePipe.GetSessionId());
+	m_kGameStatePipe.Log("Sent turn_start for turn %d, player %d, game_id=%u",
+		getGameTurn(), static_cast<int>(eActivePlayer), CvPreGame::mapRandomSeed());
 }
 
 //	--------------------------------------------------------------------------------
@@ -1459,7 +1518,6 @@ void CvGame::SendTurnCompleteToPipe()
 	std::ostringstream payload;
 	payload << "{\"type\":\"turn_complete\"";
 	payload << ",\"game_id\":" << CvPreGame::mapRandomSeed();
-	payload << ",\"session_id\":" << m_kGameStatePipe.GetSessionId();
 	payload << ",\"turn\":" << getGameTurn();
 	payload << ",\"player_id\":" << static_cast<int>(eActivePlayer);
 	if (eActivePlayer != NO_PLAYER)
@@ -1490,7 +1548,6 @@ void CvGame::SendHeartbeatToPipe()
 	std::ostringstream payload;
 	payload << "{\"type\":\"heartbeat\"";
 	payload << ",\"game_id\":" << CvPreGame::mapRandomSeed();
-	payload << ",\"session_id\":" << m_kGameStatePipe.GetSessionId();
 	payload << ",\"player_id\":" << static_cast<int>(eActivePlayer);
 	payload << ",\"turn\":" << getGameTurn();
 	if (eActivePlayer != NO_PLAYER)
@@ -1532,7 +1589,6 @@ void CvGame::SendGameStartInfoToPipe()
 	payload << "{\"type\":\"game_start\"";
 	payload << ",\"popup_type\":\"dawn_of_man\"";
 	payload << ",\"game_id\":" << CvPreGame::mapRandomSeed();
-	payload << ",\"session_id\":" << m_kGameStatePipe.GetSessionId();
 	payload << ",\"player_id\":" << static_cast<int>(eActivePlayer);
 	payload << ",\"turn\":" << getGameTurn();
 
@@ -1567,6 +1623,7 @@ void CvGame::SendGameStartInfoToPipe()
 
 	// Unique units and buildings
 	payload << ",\"uniques\":[";
+	std::ostringstream details; // the same items, with what they do
 	bool bFirst = true;
 
 	// Check for unique units (civilization-specific unit overrides)
@@ -1581,6 +1638,10 @@ void CvGame::SendGameStartInfoToPipe()
 			{
 				if (!bFirst) payload << ",";
 				payload << "\"" << PipeJson::Escape(pkUnitEntry->GetDescription()) << "\"";
+				details << (bFirst ? "" : ",") << "{\"name\":\"" << PipeJson::Escape(pkUnitEntry->GetDescription()) << "\"";
+				if (eDefaultUnit != NO_UNIT && GC.getUnitInfo(eDefaultUnit))
+					details << ",\"replaces\":\"" << PipeJson::Escape(GC.getUnitInfo(eDefaultUnit)->GetDescription()) << "\"";
+				details << PipeViews::Help(pkUnitEntry->GetHelp()) << "}";
 				bFirst = false;
 			}
 		}
@@ -1598,12 +1659,22 @@ void CvGame::SendGameStartInfoToPipe()
 			{
 				if (!bFirst) payload << ",";
 				payload << "\"" << PipeJson::Escape(pkBuildingEntry->GetDescription()) << "\"";
+				details << (bFirst ? "" : ",") << "{\"name\":\"" << PipeJson::Escape(pkBuildingEntry->GetDescription()) << "\"";
+				if (eDefaultBuilding != NO_BUILDING && GC.getBuildingInfo(eDefaultBuilding))
+					details << ",\"replaces\":\"" << PipeJson::Escape(GC.getBuildingInfo(eDefaultBuilding)->GetDescription()) << "\"";
+				details << PipeViews::Help(pkBuildingEntry->GetHelp()) << "}";
 				bFirst = false;
 			}
 		}
 	}
 
-	payload << "]}";
+	payload << "],\"unique_details\":[" << details.str() << "]";
+
+	// The settings that a person picks or sees before the game
+	payload << ",\"difficulty\":\"" << PipeJson::Escape(getHandicapInfo().GetDescription()) << "\"";
+	payload << ",\"speed\":\"" << PipeJson::Escape(getGameSpeedInfo().GetDescription()) << "\"";
+	payload << ",\"map_size\":\"" << PipeJson::Escape(GC.getMap().getWorldInfo().GetDescription()) << "\"";
+	payload << "}";
 
 	m_kGameStatePipe.SendMessage(payload.str());
 	m_kGameStatePipe.Log("Sent game_start info for player %d, civ %s", static_cast<int>(eActivePlayer), civType.c_str());
@@ -1619,7 +1690,6 @@ void CvGame::SendNotificationToPipe(PlayerTypes ePlayer, NotificationTypes eNoti
 	std::ostringstream payload;
 	payload << "{\"type\":\"notification\"";
 	payload << ",\"game_id\":" << CvPreGame::mapRandomSeed();
-	payload << ",\"session_id\":" << m_kGameStatePipe.GetSessionId();
 	payload << ",\"player_id\":" << ePlayer;
 	payload << ",\"notification_type\":" << eNotificationType;
 	payload << ",\"lookup_index\":" << iLookupIndex;
@@ -1677,7 +1747,6 @@ void CvGame::SendPopupToPipe(const CvPopupInfo& kPopup)
 	std::ostringstream payload;
 	payload << "{\"type\":\"popup\"";
 	payload << ",\"game_id\":" << CvPreGame::mapRandomSeed();
-	payload << ",\"session_id\":" << m_kGameStatePipe.GetSessionId();
 	payload << ",\"popup_type\":" << static_cast<int>(kPopup.eButtonPopupType);
 	payload << ",\"turn\":" << getGameTurn();
 
@@ -1767,7 +1836,6 @@ void CvGame::SetPendingGoodyHutChoice(PlayerTypes ePlayer, const CvPlot* pPlot, 
 	std::ostringstream payload;
 	payload << "{\"type\":\"popup_choice_needed\",\"popup_type\":\"choose_goody_hut_reward\"";
 	payload << ",\"game_id\":" << CvPreGame::mapRandomSeed();
-	payload << ",\"session_id\":" << m_kGameStatePipe.GetSessionId();
 	payload << ",\"player_id\":" << static_cast<int>(ePlayer);
 	payload << ",\"turn\":" << getGameTurn();
 	payload << ",";
@@ -1826,73 +1894,34 @@ void CvGame::AppendGoodyHutChoiceJson(std::ostream& os, const PendingGoodyHutCho
 }
 
 //	--------------------------------------------------------------------------------
-void CvGame::SendDiplomaticMessageToPipe(PlayerTypes ePlayer, DiploUIStateTypes eDiploUIState, const char* szLeaderMessage, LeaderheadAnimationTypes eAction, int iData1, const CvDeal* pDeal)
+//	--------------------------------------------------------------------------------
+// The engine took back the active player's end of turn (sendTurnUnready) because a unit still
+// had moves. Without this event the caller saw its end_turn acknowledged and then nothing (STI-22).
+void CvGame::SendTurnEndCancelledToPipe(const CvUnit* pUnit, const char* szReason)
 {
 #if defined(_WIN32)
 	if (!m_kGameStatePipe.IsRunning())
 		return;
 
 	std::ostringstream payload;
-	payload << "{\"type\":\"diplomatic_message\"";
+	payload << "{\"type\":\"turn_end_cancelled\"";
 	payload << ",\"game_id\":" << CvPreGame::mapRandomSeed();
-	payload << ",\"session_id\":" << m_kGameStatePipe.GetSessionId();
-	payload << ",\"player\":" << static_cast<int>(ePlayer);
-	payload << ",\"diplo_ui_state\":" << static_cast<int>(eDiploUIState);
-	payload << ",\"animation\":" << static_cast<int>(eAction);
+	payload << ",\"player_id\":" << static_cast<int>(getActivePlayer());
 	payload << ",\"turn\":" << getGameTurn();
-
-	if (szLeaderMessage && szLeaderMessage[0] != '\0')
+	payload << ",\"reason\":\"" << szReason << "\"";
+	if (pUnit)
 	{
-		payload << ",\"message\":\"" << PipeJson::Escape(szLeaderMessage) << "\"";
+		CvString unitName = pUnit->getName();
+		payload << ",\"unit_id\":" << pUnit->GetID();
+		payload << ",\"unit_name\":\"" << PipeJson::Escape(unitName.c_str()) << "\"";
+		payload << ",\"x\":" << pUnit->getX() << ",\"y\":" << pUnit->getY();
 	}
-	if (iData1 != -1)
-	{
-		payload << ",\"data1\":" << iData1;
-	}
-
-	// Serialize deal details if provided
-	if (pDeal != NULL)
-	{
-		payload << ",\"deal\":{";
-		payload << "\"from_player\":" << static_cast<int>(pDeal->m_eFromPlayer);
-		payload << ",\"to_player\":" << static_cast<int>(pDeal->m_eToPlayer);
-		payload << ",\"duration\":" << pDeal->m_iDuration;
-		payload << ",\"items\":[";
-
-		bool bFirstItem = true;
-		for (size_t i = 0; i < pDeal->m_TradedItems.size(); i++)
-		{
-			const CvTradedItem& item = pDeal->m_TradedItems[i];
-			if (!bFirstItem)
-				payload << ",";
-			bFirstItem = false;
-
-			payload << "{";
-			payload << "\"item_type\":" << static_cast<int>(item.m_eItemType);
-			payload << ",\"from_player\":" << static_cast<int>(item.m_eFromPlayer);
-			payload << ",\"duration\":" << item.m_iDuration;
-			payload << ",\"final_turn\":" << item.m_iFinalTurn;
-			payload << ",\"data1\":" << item.m_iData1;
-			payload << ",\"data2\":" << item.m_iData2;
-			payload << ",\"data3\":" << item.m_iData3;
-			payload << ",\"flag1\":" << (item.m_bFlag1 ? "true" : "false");
-			payload << "}";
-		}
-
-		payload << "]";
-		payload << "}";
-	}
-
 	payload << "}";
 
 	m_kGameStatePipe.SendMessage(payload.str());
 #else
-	UNUSED_VARIABLE(ePlayer);
-	UNUSED_VARIABLE(eDiploUIState);
-	UNUSED_VARIABLE(szLeaderMessage);
-	UNUSED_VARIABLE(eAction);
-	UNUSED_VARIABLE(iData1);
-	UNUSED_VARIABLE(pDeal);
+	UNUSED_VARIABLE(pUnit);
+	UNUSED_VARIABLE(szReason);
 #endif
 }
 
@@ -1910,7 +1939,6 @@ void CvGame::SendTechResearchedToPipe(PlayerTypes ePlayer, TechTypes eTech, bool
 	std::ostringstream payload;
 	payload << "{\"type\":\"tech_researched\"";
 	payload << ",\"game_id\":" << CvPreGame::mapRandomSeed();
-	payload << ",\"session_id\":" << m_kGameStatePipe.GetSessionId();
 	payload << ",\"player\":" << static_cast<int>(ePlayer);
 	payload << ",\"tech\":" << static_cast<int>(eTech);
 	payload << ",\"partial\":" << (bPartial ? "true" : "false");
@@ -1949,7 +1977,8 @@ static CvUnit* FindAndValidateUnitForPipe(int unitId, std::ostringstream& os, Pl
 		}
 	}
 
-	if (pUnit == NULL)
+	// A disbanded or used-up unit stays in the list, marked for delayed death, until the next update.
+	if (pUnit == NULL || pUnit->isDelayedDeath())
 	{
 		os << ",\"success\":false,\"error\":{\"code\":\"UNIT_NOT_FOUND\",\"message\":\"Unit not found\"}";
 		return NULL;
@@ -2047,6 +2076,69 @@ static void AppendPromotionReadyUnitsJson(std::ostream& os, PlayerTypes ePlayer)
 
 #if defined(_WIN32)
 //	--------------------------------------------------------------------------------
+// Writes "turn_state":{...}, the engine conditions that decide whether the turn can end.
+// doControl(CONTROL_FORCEENDTURN) does nothing unless they allow it, and the end of turn can be
+// taken back afterwards, so a caller needs them to tell "waiting" from "stuck" (STI-22).
+static void AppendTurnStateJson(std::ostream& os, const CvGame& kGame)
+{
+	os << "\"turn_state\":{";
+	os << "\"turn_complete_sent\":" << (gDLL->HasSentTurnComplete() ? "true" : "false");
+	os << ",\"ai_civs_processed\":" << (gDLL->allAICivsProcessedThisTurn() ? "true" : "false");
+	os << ",\"unit_ai_processed\":" << (kGame.allUnitAIProcessed() ? "true" : "false");
+	os << ",\"force_ending_turn\":" << (kGame.IsForceEndingTurn() ? "true" : "false");
+	os << ",\"ui_can_end_turn\":" << (GC.GetEngineUserInterface()->canEndTurn() ? "true" : "false");
+
+	// Players whose turn is still running, and units that hold up allUnitAIProcessed()
+	os << ",\"active_players\":[";
+	bool bFirstPlayer = true;
+	for (int iPlayer = 0; iPlayer < MAX_PLAYERS; iPlayer++)
+	{
+		const CvPlayer& kPlayer = GET_PLAYER((PlayerTypes)iPlayer);
+		if (!kPlayer.isAlive() || !kPlayer.isTurnActive())
+			continue;
+
+		if (!bFirstPlayer) os << ",";
+		bFirstPlayer = false;
+		os << "{\"player_id\":" << iPlayer;
+		os << ",\"is_human\":" << (kPlayer.isHuman() ? "true" : "false");
+		os << ",\"end_turn\":" << (kPlayer.isEndTurn() ? "true" : "false");
+		os << ",\"auto_moves\":" << (kPlayer.isAutoMoves() ? "true" : "false");
+		os << ",\"units_need_ai_update\":[";
+		bool bFirstUnit = true;
+		int iLoop = 0;
+		for (const CvUnit* pUnit = kPlayer.firstUnit(&iLoop); pUnit; pUnit = kPlayer.nextUnit(&iLoop))
+		{
+			// Same test as CvPlayer::hasUnitsThatNeedAIUpdate()
+			if (pUnit->TurnProcessed() || !pUnit->canMove())
+				continue;
+			if (!((pUnit->IsAutomated() && pUnit->AI_getUnitAIType() != UNITAI_UNKNOWN) || MOD_AI_CONTROL_UNITS))
+				continue;
+			if (!bFirstUnit) os << ",";
+			bFirstUnit = false;
+			os << pUnit->GetID();
+		}
+		os << "]}";
+	}
+	os << "]}";
+}
+
+//	--------------------------------------------------------------------------------
+// CvMap::plot wraps a position that is off the map around to another tile, so a wrong x would send
+// a unit there without an error (STI-10). Non-numbers are left to the handler.
+static bool ValidateCoordinate(const JsonValue& value, const char* szKey, int iCount, const std::string& requestId, std::ostringstream& os)
+{
+	if (!value.isNumber())
+		return true;
+	const int iValue = value.asInt();
+	if (iValue >= 0 && iValue < iCount)
+		return true;
+	os << "{\"type\":\"error\",\"code\":\"INVALID_ARGUMENT\",\"message\":\"" << szKey << " " << iValue;
+	os << " is off the map (valid: 0 to " << (iCount - 1) << ")\",\"field\":\"" << szKey << "\"";
+	os << ",\"request_id\":\"" << PipeJson::Escape(requestId) << "\"}";
+	return false;
+}
+
+//	--------------------------------------------------------------------------------
 // Checks the numeric ID fields of a pipe command before any handler uses them. Handlers cast
 // these to enums and index GET_PLAYER / GC.get*Info with them, and an out-of-range ID from the
 // caller crashed the game (STI-20). -1 stays valid: it means the active player for player IDs
@@ -2096,9 +2188,33 @@ static bool ValidatePipeIds(const JsonValue& msg, const std::string& requestId, 
 		os << ",\"request_id\":\"" << PipeJson::Escape(requestId) << "\"}";
 		return false;
 	}
+
+	const JsonValue& to = msg.get("to");
+	const JsonValue& target = msg.get("target");
+	const int iWidth = GC.getMap().getGridWidth();
+	const int iHeight = GC.getMap().getGridHeight();
+	if (!ValidateCoordinate(msg.get("x"), "x", iWidth, requestId, os) || !ValidateCoordinate(msg.get("y"), "y", iHeight, requestId, os))
+		return false;
+	if (to.isArray() && to.size() >= 2 && (!ValidateCoordinate(to[0], "x", iWidth, requestId, os) || !ValidateCoordinate(to[1], "y", iHeight, requestId, os)))
+		return false;
+	if (target.isArray() && target.size() >= 2 && (!ValidateCoordinate(target[0], "x", iWidth, requestId, os) || !ValidateCoordinate(target[1], "y", iHeight, requestId, os)))
+		return false;
 	return true;
 }
 #endif
+
+//	--------------------------------------------------------------------------------
+// The engine works out once per update what blocks the end of the turn. A caller that settles a
+// blocker and ends the turn at once would be refused for a blocker that is already gone.
+static void RefreshEndTurnBlockersForPipe(CvGame& kGame)
+{
+	CvPlayer& kPlayer = GET_PLAYER(kGame.getActivePlayer());
+	if (kGame.isGameMultiPlayer() || gDLL->HasSentTurnComplete() || !kPlayer.isTurnActive() || !kPlayer.GetNotifications())
+		return;
+
+	kPlayer.GetNotifications()->Update();
+	kGame.updateTestEndTurn();
+}
 
 //	--------------------------------------------------------------------------------
 void CvGame::HandlePipeCommand(const std::string& commandLine)
@@ -2134,25 +2250,13 @@ void CvGame::HandlePipeCommand(const std::string& commandLine)
 				int targetX = toArray[0].asInt();
 				int targetY = toArray[1].asInt();
 
-				// Find unit
-				CvUnit* pUnit = NULL;
-				PlayerTypes owner = NO_PLAYER;
-				for (int iPlayer = 0; iPlayer < MAX_PLAYERS; ++iPlayer)
-				{
-					CvPlayer& kPlayer = GET_PLAYER((PlayerTypes)iPlayer);
-					pUnit = kPlayer.getUnit(unitId);
-					if (pUnit != NULL)
-					{
-						owner = (PlayerTypes)iPlayer;
-						break;
-					}
-				}
-
+				CvUnit* pUnit = FindAndValidateUnitForPipe(unitId, os, getActivePlayer());
 				if (pUnit != NULL)
 				{
 					CvPlot* pTargetPlot = GC.getMap().plot(targetX, targetY);
 					if (pTargetPlot != NULL)
 					{
+						pUnit->SetAutomateType(NO_AUTOMATE); // or the automation replaces the order
 						pUnit->ClearMissionQueue();
 						pUnit->PushMission(CvTypes::getMISSION_MOVE_TO(), targetX, targetY, 0, false, false, NO_MISSIONAI, pTargetPlot);
 
@@ -2163,10 +2267,6 @@ void CvGame::HandlePipeCommand(const std::string& commandLine)
 					{
 						os << ",\"success\":false,\"error\":{\"code\":\"INVALID_PLOT\",\"message\":\"Target plot invalid\"}";
 					}
-				}
-				else
-				{
-					os << ",\"success\":false,\"error\":{\"code\":\"UNIT_NOT_FOUND\",\"message\":\"Unit not found\"}";
 				}
 			}
 			else
@@ -2386,7 +2486,7 @@ void CvGame::HandlePipeCommand(const std::string& commandLine)
 				}
 				else
 				{
-					os << ",\"success\":false,\"error\":{\"code\":\"CANNOT_HEAL\",\"message\":\"Unit cannot heal at this location or has no movement\"}";
+					os << ",\"success\":false,\"error\":{\"code\":\"CANNOT_HEAL\",\"message\":\"" << PipeJson::Escape(PipeViews::WhyNoHeal(pUnit)) << "\"}";
 				}
 			}
 
@@ -2452,7 +2552,7 @@ void CvGame::HandlePipeCommand(const std::string& commandLine)
 					}
 					else
 					{
-						os << ",\"success\":false,\"error\":{\"code\":\"CANNOT_ATTACK\",\"message\":\"Unit cannot range attack that target\"}";
+						os << ",\"success\":false,\"error\":{\"code\":\"CANNOT_ATTACK\",\"message\":\"" << PipeJson::Escape(PipeViews::WhyNoRangedAttack(pUnit, targetX, targetY)) << "\"}";
 					}
 				}
 			}
@@ -2548,7 +2648,15 @@ void CvGame::HandlePipeCommand(const std::string& commandLine)
 			CvUnit* pUnit = FindAndValidateUnitForPipe(unitId, os, getActivePlayer());
 			if (pUnit != NULL)
 			{
-				if (pUnit->CanAutomate(AUTOMATE_EXPLORE))
+				if (pUnit->CanAutomate(AUTOMATE_EXPLORE) && !PipeViews::HasSomethingToExplore(pUnit))
+				{
+					// The game would accept this and walk the unit back and forth between known tiles
+					os << ",\"success\":false,\"error\":{\"code\":\"NOTHING_TO_EXPLORE\",\"message\":\"This unit cannot reach any tile from which it would see something new";
+					if (pUnit->getDomainType() == DOMAIN_LAND && !pUnit->IsHasEmbarkAbility())
+						os << ". It cannot cross water";
+					os << "\"}";
+				}
+				else if (pUnit->CanAutomate(AUTOMATE_EXPLORE))
 				{
 					pUnit->SetAutomateType(AUTOMATE_EXPLORE);
 
@@ -2701,6 +2809,7 @@ void CvGame::HandlePipeCommand(const std::string& commandLine)
 				bool isHuman;
 				long population;
 				int food, production, gold, land, military, approval, literacy;
+				int team, score, cities, citizens, science;  // for the game log; the Demographics screen does not show them
 			};
 			std::vector<PlayerDemoStats> allStats;
 
@@ -2722,6 +2831,11 @@ void CvGame::HandlePipeCommand(const std::string& commandLine)
 				stats.military = kPlayer.GetMilitaryMight();
 				stats.approval = kPlayer.GetExcessHappiness();
 				stats.literacy = GET_TEAM(kPlayer.getTeam()).GetTeamTechs()->GetNumTechsKnown();
+				stats.team = kPlayer.getTeam();
+				stats.score = kPlayer.GetScore();
+				stats.cities = kPlayer.getNumCities();
+				stats.citizens = kPlayer.getTotalPopulation();
+				stats.science = kPlayer.GetScience();
 				allStats.push_back(stats);
 			}
 
@@ -2729,6 +2843,8 @@ void CvGame::HandlePipeCommand(const std::string& commandLine)
 			os << "{\"type\":\"demographics_result\"";
 			os << ",\"request_id\":\"" << PipeJson::Escape(requestId) << "\"";
 			os << ",\"active_player_id\":" << activePlayer;
+			os << ",\"map_tiles\":" << GC.getMap().numPlots();
+			os << ",\"visible_enemies\":" << PipeViews::VisibleEnemies();
 
 			// Output players array
 			os << ",\"players\":[";
@@ -2740,6 +2856,14 @@ void CvGame::HandlePipeCommand(const std::string& commandLine)
 				os << ",\"name\":\"" << PipeJson::Escape(s.name) << "\"";
 				os << ",\"civ\":\"" << PipeJson::Escape(s.civ) << "\"";
 				os << ",\"is_human\":" << (s.isHuman ? "true" : "false");
+				os << ",\"team\":" << s.team;
+				os << ",\"alive\":true";
+				os << ",\"score\":" << s.score;
+				os << ",\"cities\":" << s.cities;
+				os << ",\"citizens\":" << s.citizens;
+				os << ",\"techs\":" << s.literacy;
+				os << ",\"science_per_turn\":" << s.science;
+				os << PipeViews::Progress((PlayerTypes)s.playerId);
 				os << ",\"stats\":{";
 				os << "\"population\":" << s.population;
 				os << ",\"food\":" << s.food;
@@ -2909,6 +3033,9 @@ void CvGame::HandlePipeCommand(const std::string& commandLine)
 			int iUnitIndex = 0;
 			for (CvUnit* pUnit = kPlayer.firstUnit(&iUnitIndex); pUnit != NULL; pUnit = kPlayer.nextUnit(&iUnitIndex))
 			{
+				if (pUnit->isDelayedDeath())
+					continue; // already gone for the player; removed on the next update
+
 				if (!first) os << ",";
 				first = false;
 
@@ -2929,6 +3056,8 @@ void CvGame::HandlePipeCommand(const std::string& commandLine)
 				os << ",\"is_combat_unit\":" << (pUnit->IsCombatUnit() ? "true" : "false");
 
 				os << ",\"is_embarked\":" << (pUnit->isEmbarked() ? "true" : "false");
+				if (playerId == getActivePlayer())
+					os << PipeViews::UnitState(pUnit);
 
 				// Activity state
 				ActivityTypes eActivity = pUnit->GetActivityType();
@@ -3193,6 +3322,7 @@ void CvGame::HandlePipeCommand(const std::string& commandLine)
 					os << "{\"id\":" << i;
 					os << ",\"name\":\"" << (pInfo ? PipeJson::Escape(pInfo->GetDescription()) : "Unknown") << "\"";
 					os << ",\"turns\":" << pCity->getProductionTurnsLeft(eUnit, 0);
+					os << PipeViews::UnitFacts(eUnit, pCity);
 					os << "}";
 				}
 			}
@@ -3212,6 +3342,7 @@ void CvGame::HandlePipeCommand(const std::string& commandLine)
 					os << "{\"id\":" << i;
 					os << ",\"name\":\"" << (pInfo ? PipeJson::Escape(pInfo->GetDescription()) : "Unknown") << "\"";
 					os << ",\"turns\":" << pCity->getProductionTurnsLeft(eBuilding, 0);
+					os << PipeViews::BuildingFacts(eBuilding, pCity);
 					os << "}";
 				}
 			}
@@ -3353,12 +3484,13 @@ void CvGame::HandlePipeCommand(const std::string& commandLine)
 			{
 				PolicyBranchTypes eBranch = (PolicyBranchTypes)i;
 				CvPolicyBranchEntry* pBranchInfo = GC.getPolicyBranchInfo(eBranch);
-				if (pBranchInfo && pPlayerPolicies->CanUnlockPolicyBranch(eBranch))
+				if (pBranchInfo && pPlayerPolicies->CanUnlockPolicyBranch(eBranch) && !pPlayerPolicies->IsPolicyBranchUnlocked(eBranch))
 				{
 					if (!first) os << ",";
 					first = false;
 					os << "{\"id\":" << i;
 					os << ",\"name\":\"" << PipeJson::Escape(pBranchInfo->GetDescription()) << "\"";
+					os << PipeViews::Help(pBranchInfo->GetHelp());
 					os << "}";
 				}
 			}
@@ -3398,6 +3530,7 @@ void CvGame::HandlePipeCommand(const std::string& commandLine)
 					if (pPolicyInfo)
 					{
 						os << ",\"branch_id\":" << pPolicyInfo->GetPolicyBranchType();
+						os << PipeViews::Help(pPolicyInfo->GetHelp());
 					}
 					os << "}";
 				}
@@ -3595,6 +3728,8 @@ void CvGame::HandlePipeCommand(const std::string& commandLine)
 			PlayerTypes activePlayer = getActivePlayer();
 			CvPlayerAI& kActivePlayer = GET_PLAYER(activePlayer);
 
+			RefreshEndTurnBlockersForPipe(*this);
+
 			// Check if turn has already been ended (same check as force_end_turn)
 			if (gDLL->HasSentTurnComplete())
 			{
@@ -3678,7 +3813,12 @@ void CvGame::HandlePipeCommand(const std::string& commandLine)
 			// Check conditions (same order as force_end_turn)
 			if (!gDLL->allAICivsProcessedThisTurn() || !allUnitAIProcessed())
 			{
-				os << "{\"type\":\"error\",\"code\":\"AI_NOT_READY\",\"message\":\"AI players or units still processing\"";
+				// Right after a unit got orders this takes a few updates, so wait instead of refusing
+				if (m_kGameStatePipe.Defer(commandLine))
+					return;
+
+				os << "{\"type\":\"error\",\"code\":\"AI_NOT_READY\",\"message\":\"AI players or units still processing\",";
+				AppendTurnStateJson(os, *this);
 				if (!requestId.empty())
 				{
 					os << ",\"request_id\":\"" << PipeJson::Escape(requestId) << "\"";
@@ -3728,6 +3868,8 @@ void CvGame::HandlePipeCommand(const std::string& commandLine)
 			PlayerTypes activePlayer = getActivePlayer();
 			CvPlayerAI& kActivePlayer = GET_PLAYER(activePlayer);
 
+			RefreshEndTurnBlockersForPipe(*this);
+
 			// Check if turn has already been ended (same check as end_turn)
 			if (gDLL->HasSentTurnComplete())
 			{
@@ -3744,7 +3886,12 @@ void CvGame::HandlePipeCommand(const std::string& commandLine)
 			// Check conditions that doControl(CONTROL_FORCEENDTURN) requires (same order as end_turn)
 			if (!gDLL->allAICivsProcessedThisTurn() || !allUnitAIProcessed())
 			{
-				os << "{\"type\":\"error\",\"code\":\"AI_NOT_READY\",\"message\":\"AI players or units still processing\"";
+				// Right after a unit got orders this takes a few updates, so wait instead of refusing
+				if (m_kGameStatePipe.Defer(commandLine))
+					return;
+
+				os << "{\"type\":\"error\",\"code\":\"AI_NOT_READY\",\"message\":\"AI players or units still processing\",";
+				AppendTurnStateJson(os, *this);
 				if (!requestId.empty())
 				{
 					os << ",\"request_id\":\"" << PipeJson::Escape(requestId) << "\"";
@@ -3794,6 +3941,21 @@ void CvGame::HandlePipeCommand(const std::string& commandLine)
 
 			// Execute the control
 			doControl(CONTROL_FORCEENDTURN);
+
+			// doControl sets the force flag in the same step that sends the turn complete; if it is
+			// not set, doControl did nothing (canDoControl refused). Say so instead of acknowledging.
+			if (!IsForceEndingTurn() && !gDLL->HasSentTurnComplete())
+			{
+				os << "{\"type\":\"error\",\"code\":\"FORCE_END_TURN_IGNORED\",\"message\":\"The game did not accept the end of turn\",";
+				AppendTurnStateJson(os, *this);
+				if (!requestId.empty())
+				{
+					os << ",\"request_id\":\"" << PipeJson::Escape(requestId) << "\"";
+				}
+				os << "}";
+				m_kGameStatePipe.SendMessage(os.str());
+				return;
+			}
 
 			os << "{\"type\":\"force_end_turn_ack\",\"turn\":" << getGameTurn() << ",\"player_id\":" << activePlayer;
 			if (!requestId.empty())
@@ -3907,7 +4069,9 @@ void CvGame::HandlePipeCommand(const std::string& commandLine)
 					}
 				}
 			}
-			os << "]}";
+			os << "],";
+			AppendTurnStateJson(os, *this);
+			os << "}";
 			m_kGameStatePipe.SendMessage(os.str());
 			return;
 		}
@@ -3927,6 +4091,7 @@ void CvGame::HandlePipeCommand(const std::string& commandLine)
 		os << ",\"turn\":" << getGameTurn();
 		os << ",\"map_width\":" << GC.getMap().getGridWidth();
 		os << ",\"map_height\":" << GC.getMap().getGridHeight();
+		os << ",\"map_wraps_x\":" << (GC.getMap().isWrapX() ? "true" : "false");
 		os << ",\"tiles\":[";
 
 		bool first = true;
@@ -3982,7 +4147,14 @@ void CvGame::HandlePipeCommand(const std::string& commandLine)
 			if (eOwner != NO_PLAYER)
 			{
 				os << ",\"owner_id\":" << static_cast<int>(eOwner);
+				os << ",\"owner_name\":\"" << PipeJson::Escape(PipeViews::PlayerName(eOwner)) << "\"";
 			}
+
+			CvFeatureInfo* pFeatureInfo = pPlot->getFeatureType() != NO_FEATURE ? GC.getFeatureInfo(pPlot->getFeatureType()) : NULL;
+			if (pFeatureInfo)
+				os << ",\"feature_name\":\"" << PipeJson::Escape(pFeatureInfo->GetDescription()) << "\"";
+
+			os << ",\"yields\":" << PipeViews::TileYields(pPlot);
 
 			// River
 			if (pPlot->isRiver())
@@ -4117,7 +4289,7 @@ void CvGame::HandlePipeCommand(const std::string& commandLine)
 					os << "{";
 					os << "\"build_type\":" << static_cast<int>(eBuild);
 					os << ",\"build_name\":\"" << PipeJson::Escape(pBuildInfo->GetDescription()) << "\"";
-					os << ",\"turns_required\":" << pPlot->getBuildTime(eBuild, pUnit->getOwner());
+					os << PipeViews::BuildFacts(eBuild, pPlot, pUnit);
 
 					ImprovementTypes eNewImprovement = (ImprovementTypes)pBuildInfo->getImprovement();
 					if (eNewImprovement != NO_IMPROVEMENT)
@@ -4235,56 +4407,49 @@ void CvGame::HandlePipeCommand(const std::string& commandLine)
 		m_kGameStatePipe.SendMessage(os.str());
 		return;
 	}
+		else if (msgType == "get_decisions")
+		{
+			// The popup decisions that hold up the turn, with their options
+			PlayerTypes ePlayer = getActivePlayer();
+			std::ostringstream os;
+			os << "{\"type\":\"decisions_result\",\"request_id\":\"" << PipeJson::Escape(msg.get("request_id").asString()) << "\"";
+			os << ",\"player_id\":" << static_cast<int>(ePlayer);
+			os << ",\"decisions\":" << PipeDecisions::ListJson(ePlayer) << "}";
+			m_kGameStatePipe.SendMessage(os.str());
+			return;
+		}
+		else if (msgType == "choose_decision")
+		{
+			// Take one of the options that get_decisions lists
+			std::string problem = PipeDecisions::Choose(getActivePlayer(), msg.get("kind").asString(), msg.get("option").asString(), msg.get("votes").asInt(0));
+			std::ostringstream os;
+			os << "{\"type\":\"choose_decision_result\",\"request_id\":\"" << PipeJson::Escape(msg.get("request_id").asString()) << "\"";
+			if (problem.empty())
+				os << ",\"success\":true}";
+			else
+				os << ",\"success\":false,\"error\":{\"code\":\"CANNOT_CHOOSE\",\"message\":\"" << PipeJson::Escape(problem) << "\"}}";
+			m_kGameStatePipe.SendMessage(os.str());
+			return;
+		}
 		else if (msgType == "select_pantheon")
 		{
-			// Select a pantheon belief
-			std::string requestId = msg.get("request_id").asString();
-			int beliefId = msg.get("belief_id").asInt(-1);
-			int playerId = msg.get("player_id").asInt(-1);
+			// The same as choose_decision with kind "pantheon", which only works while the game asks for it
+			const int iBelief = msg.get("belief_id").asInt(-1);
+			std::ostringstream option;
+			option << iBelief;
+			const std::string problem = PipeDecisions::Choose(getActivePlayer(), "pantheon", option.str(), 0);
 
 			std::ostringstream os;
-			os << "{\"type\":\"select_pantheon_result\"";
-			if (!requestId.empty())
+			os << "{\"type\":\"select_pantheon_result\",\"request_id\":\"" << PipeJson::Escape(msg.get("request_id").asString()) << "\"";
+			if (problem.empty())
 			{
-				os << ",\"request_id\":\"" << PipeJson::Escape(requestId) << "\"";
-			}
-
-			// Use active player if not specified
-			PlayerTypes ePlayer = (playerId >= 0) ? (PlayerTypes)playerId : getActivePlayer();
-
-			if (beliefId < 0)
-			{
-				os << ",\"success\":false,\"error\":{\"code\":\"INVALID_BELIEF\",\"message\":\"Invalid belief_id\"}";
+				CvBeliefEntry* pBeliefEntry = GC.GetGameBeliefs()->GetEntry(iBelief);
+				os << ",\"success\":true,\"player_id\":" << static_cast<int>(getActivePlayer());
+				os << ",\"belief_id\":" << iBelief;
+				os << ",\"belief_name\":\"" << PipeJson::Escape(pBeliefEntry ? pBeliefEntry->getShortDescription() : "Unknown") << "\"}";
 			}
 			else
-			{
-				BeliefTypes eBelief = (BeliefTypes)beliefId;
-				CvPlayer& kPlayer = GET_PLAYER(ePlayer);
-
-				// Check if player can found a pantheon
-				if (!kPlayer.isAlive())
-				{
-					os << ",\"success\":false,\"error\":{\"code\":\"PLAYER_DEAD\",\"message\":\"Player is not alive\"}";
-				}
-				else if (kPlayer.GetReligions()->HasCreatedPantheon())
-				{
-					os << ",\"success\":false,\"error\":{\"code\":\"ALREADY_HAS_PANTHEON\",\"message\":\"Player already has a pantheon\"}";
-				}
-				else
-				{
-					// Found the pantheon
-					GetGameReligions()->FoundPantheon(ePlayer, eBelief);
-
-					CvBeliefEntry* pBeliefEntry = GC.GetGameBeliefs()->GetEntry(eBelief);
-					const char* beliefName = pBeliefEntry ? pBeliefEntry->getShortDescription() : "Unknown";
-
-					os << ",\"success\":true,\"player_id\":" << ePlayer;
-					os << ",\"belief_id\":" << beliefId;
-					os << ",\"belief_name\":\"" << PipeJson::Escape(beliefName) << "\"";
-				}
-			}
-
-			os << "}";
+				os << ",\"success\":false,\"error\":{\"code\":\"CANNOT_CHOOSE\",\"message\":\"" << PipeJson::Escape(problem) << "\"}}";
 			m_kGameStatePipe.SendMessage(os.str());
 			return;
 		}
@@ -4298,9 +4463,6 @@ void CvGame::HandlePipeCommand(const std::string& commandLine)
 			int pantheonBeliefId = msg.get("pantheon_belief_id").asInt((int)NO_BELIEF);
 			int bonusBeliefId = msg.get("bonus_belief_id").asInt((int)NO_BELIEF);
 			std::string customName = msg.get("religion_name").asString();
-			int playerId = msg.get("player_id").asInt(-1);
-			int cityX = msg.get("city_x").asInt(-1);
-			int cityY = msg.get("city_y").asInt(-1);
 
 			std::ostringstream os;
 			os << "{\"type\":\"found_religion_result\"";
@@ -4309,30 +4471,33 @@ void CvGame::HandlePipeCommand(const std::string& commandLine)
 				os << ",\"request_id\":\"" << PipeJson::Escape(requestId) << "\"";
 			}
 
-			PlayerTypes ePlayer = (playerId >= 0) ? (PlayerTypes)playerId : getActivePlayer();
+			PlayerTypes ePlayer = getActivePlayer();
+			std::vector<std::pair<std::string, int> > picks;
+			picks.push_back(std::make_pair(std::string("religion"), religionId));
+			picks.push_back(std::make_pair(std::string("pantheon belief"), pantheonBeliefId));
+			picks.push_back(std::make_pair(std::string("founder belief"), founderBeliefId));
+			picks.push_back(std::make_pair(std::string("follower belief"), followerBeliefId));
+			picks.push_back(std::make_pair(std::string("bonus belief"), bonusBeliefId));
+			const std::string problem = PipeDecisions::CheckPicks(ePlayer, "found_religion", picks);
 
 			if (religionId < 0 || founderBeliefId < 0 || followerBeliefId < 0)
 			{
 				os << ",\"success\":false,\"error\":{\"code\":\"INVALID_PARAMS\",\"message\":\"Missing required parameters: religion_id, founder_belief_id, follower_belief_id\"}";
 			}
+			else if (!problem.empty())
+			{
+				os << ",\"success\":false,\"error\":{\"code\":\"CANNOT_CHOOSE\",\"message\":\"" << PipeJson::Escape(problem) << "\"}";
+			}
+			else if (customName.length() > 60)
+			{
+				os << ",\"success\":false,\"error\":{\"code\":\"INVALID_PARAMS\",\"message\":\"religion_name is longer than 60 characters\"}";
+			}
 			else
 			{
 				CvPlayer& kPlayer = GET_PLAYER(ePlayer);
 
-				// Find the holy city if not provided
-				CvCity* pkCity = NULL;
-				if (cityX >= 0 && cityY >= 0)
-				{
-					CvPlot* pPlot = GC.getMap().plot(cityX, cityY);
-					if (pPlot)
-						pkCity = pPlot->getPlotCity();
-				}
-
-				// If no city provided, use capital
-				if (!pkCity)
-				{
-					pkCity = kPlayer.getCapitalCity();
-				}
+				// The holy city is where the Great Prophet was used
+				CvCity* pkCity = PipeDecisions::FoundingCity(ePlayer);
 
 				if (!kPlayer.isAlive())
 				{
@@ -4383,7 +4548,6 @@ void CvGame::HandlePipeCommand(const std::string& commandLine)
 			std::string requestId = msg.get("request_id").asString();
 			int follower2BeliefId = msg.get("follower2_belief_id").asInt(-1);
 			int enhancerBeliefId = msg.get("enhancer_belief_id").asInt(-1);
-			int playerId = msg.get("player_id").asInt(-1);
 
 			std::ostringstream os;
 			os << "{\"type\":\"enhance_religion_result\"";
@@ -4392,11 +4556,19 @@ void CvGame::HandlePipeCommand(const std::string& commandLine)
 				os << ",\"request_id\":\"" << PipeJson::Escape(requestId) << "\"";
 			}
 
-			PlayerTypes ePlayer = (playerId >= 0) ? (PlayerTypes)playerId : getActivePlayer();
+			PlayerTypes ePlayer = getActivePlayer();
+			std::vector<std::pair<std::string, int> > picks;
+			picks.push_back(std::make_pair(std::string("follower belief"), follower2BeliefId));
+			picks.push_back(std::make_pair(std::string("enhancer belief"), enhancerBeliefId));
+			const std::string problem = PipeDecisions::CheckPicks(ePlayer, "enhance_religion", picks);
 
 			if (follower2BeliefId < 0 || enhancerBeliefId < 0)
 			{
 				os << ",\"success\":false,\"error\":{\"code\":\"INVALID_PARAMS\",\"message\":\"Missing required parameters: follower2_belief_id, enhancer_belief_id\"}";
+			}
+			else if (!problem.empty())
+			{
+				os << ",\"success\":false,\"error\":{\"code\":\"CANNOT_CHOOSE\",\"message\":\"" << PipeJson::Escape(problem) << "\"}";
 			}
 			else
 			{
@@ -4576,11 +4748,16 @@ void CvGame::HandlePipeCommand(const std::string& commandLine)
 			}
 			else
 			{
-				// Get the scratch deal from the UI
+				// The offer that came through the pipe, or the scratch deal of the trade screen when a person watches
 				CvInterfacePtr<ICvDeal1> pUIDeal(GC.GetEngineUserInterface()->GetScratchDeal());
-				CvDeal* pkScratchDeal = GC.UnwrapDealPointer(pUIDeal.get());
+				DiploUIStateTypes eDiploType = NO_DIPLO_UI_STATE;
+				CvDeal* pkScratchDeal = IsUnattendedGame() ? PipeDiplomacy::GetOffer(eAIPlayer, eDiploType) : GC.UnwrapDealPointer(pUIDeal.get());
 
-				if (!pkScratchDeal || pkScratchDeal->GetNumItems() == 0)
+				if (pkScratchDeal && bAccept && IsUnattendedGame() && !pkScratchDeal->AreAllTradeItemsValid())
+				{
+					os << ",\"success\":false,\"error\":{\"code\":\"DEAL_EXPIRED\",\"message\":\"This deal is no longer possible\"}";
+				}
+				else if (!pkScratchDeal || pkScratchDeal->GetNumItems() == 0)
 				{
 					os << ",\"success\":false,\"error\":{\"code\":\"NO_DEAL\",\"message\":\"No trade offer found in scratch deal\"}";
 				}
@@ -4617,6 +4794,13 @@ void CvGame::HandlePipeCommand(const std::string& commandLine)
 
 					// Notify the AI that the trade screen is closed
 					GET_PLAYER(eAIPlayer).GetDealAI()->DoTradeScreenClosed(true);
+
+					if (IsUnattendedGame())
+					{
+						PipeDiplomacy::RemoveOffer(eAIPlayer);
+						if (!bAccept)
+							PipeDiplomacy::RefuseOffer(eAIPlayer, eDiploType);
+					}
 				}
 			}
 
@@ -4969,6 +5153,32 @@ void CvGame::HandlePipeCommand(const std::string& commandLine)
 
 			os << "}";
 			m_kGameStatePipe.SendMessage(os.str());
+			return;
+		}
+
+		// Views and orders that live in PipeViews.cpp
+		PipeViews::Request view;
+		view.type = msgType;
+		view.action = msg.get("action").asString();
+		view.yield = msg.get("yield").asString();
+		view.iPlayer = msg.get("player_id").asInt(-1);
+		view.iUnit = msg.get("unit_id").asInt(-1);
+		view.iCity = msg.get("city_id").asInt(-1);
+		view.iX = msg.get("x").asInt(-1);
+		view.iY = msg.get("y").asInt(-1);
+		view.iUnitType = msg.get("unit_type").asInt(-1);
+		view.iBuildingType = msg.get("building_type").asInt(-1);
+		view.iConnection = msg.get("connection").asInt(-1);
+		view.iLimit = msg.get("limit").asInt(-1);
+		view.topic = msg.get("topic").asString();
+		view.iAboutPlayer = msg.get("about_player_id").asInt(-1);
+		view.iQuestion = msg.get("question_id").asInt(-1);
+		view.iAnswer = msg.get("answer").asInt(-1);
+		view.iStatement = msg.get("statement").asInt(-1);
+		std::string viewBody;
+		if (PipeViews::Handle(view, viewBody))
+		{
+			m_kGameStatePipe.SendMessage("{\"type\":\"" + msgType + "_result\",\"request_id\":\"" + PipeJson::Escape(msg.get("request_id").asString()) + "\"" + viewBody + "}");
 			return;
 		}
 
@@ -9530,6 +9740,14 @@ bool CvGame::circumnavigationAvailable() const
 /// Message from UI to gameplay about something that should happen with regards to diplomacy
 void CvGame::DoFromUIDiploEvent(FromUIDiploEventTypes eEvent, PlayerTypes eAIPlayer, int iArg1, int iArg2)
 {
+	DoUIDiploEventHook(eEvent, eAIPlayer, iArg1, iArg2);
+	gDLL->sendFromUIDiploEvent(eAIPlayer, eEvent, iArg1, iArg2);
+}
+
+//	---------------------------------------------------------------------------
+/// Tell mods about it
+void CvGame::DoUIDiploEventHook(FromUIDiploEventTypes eEvent, PlayerTypes eAIPlayer, int iArg1, int iArg2)
+{
 	if (MOD_EVENTS_DIPLO_EVENTS)
 		GAMEEVENTINVOKE_HOOK(GAMEEVENT_UiDiploEvent, eEvent, eAIPlayer, iArg1, iArg2);
 	else
@@ -9547,8 +9765,6 @@ void CvGame::DoFromUIDiploEvent(FromUIDiploEventTypes eEvent, PlayerTypes eAIPla
 			LuaSupport::CallHook(pkScriptSystem, "UiDiploEvent", args.get(), bResult);
 		}
 	}
-
-	gDLL->sendFromUIDiploEvent(eAIPlayer, eEvent, iArg1, iArg2);
 }
 
 
@@ -11691,6 +11907,8 @@ void CvGame::setGameState(GameStateTypes eNewValue)
 
 		if (eNewValue == GAMESTATE_OVER || eNewValue == GAMESTATE_EXTENDED)
 		{
+			SendGameOverToPipe();
+
 			if (MOD_ENABLE_ACHIEVEMENTS && !isGameMultiPlayer())
 			{
 				if (GetGameLeagues()->GetNumActiveLeagues() > 0)
@@ -12948,7 +13166,8 @@ void CvGame::updateMoves()
 							// Does the unit still have movement points left over?
 							if(player.isHuman(ISHUMAN_AI_UNITS) && CvUnitMission::HasCompletedMoveMission(pLoopUnit) && pLoopUnit->canMove() && !pLoopUnit->IsDoingPartialMove() && !pLoopUnit->IsAutomated())
 							{
-								if(player.isEndTurn())
+								// A forced end of turn ends it even with moves left over (STI-22)
+								if(player.isEndTurn() && !IsForceEndingTurn())
 								{
 									bRepeatAutomoves = true;	// Do another pass.
 									NET_MESSAGE_DEBUG_OSTR_ALWAYS("UpdateMoves() : player " << player.GetID() << " " << player.getName()
@@ -12956,7 +13175,10 @@ void CvGame::updateMoves()
 																									<< pLoopUnit->getName() << " id=" << pLoopUnit->GetID());
 
 									if(player.isLocalPlayer() && gDLL->sendTurnUnready())
+									{
 										player.setEndTurn(false);
+										SendTurnEndCancelledToPipe(pLoopUnit, "UNIT_HAS_MOVES_AFTER_MOVE");
+									}
 								}
 							}
 
@@ -12979,21 +13201,28 @@ void CvGame::updateMoves()
 							{
 								if(pLoopUnit && player.isEndTurn() && pLoopUnit->GetLengthMissionQueue() == 0 && pLoopUnit->GetActivityType() == ACTIVITY_AWAKE && pLoopUnit->canMove() && !pLoopUnit->IsDoingPartialMove() && !pLoopUnit->IsAutomated() && !MOD_AI_CONTROL_UNITS)
 								{
-									if(IsForceEndingTurn())
-									{
-										SetForceEndingTurn(false);
-									}
-									else
+									// A forced end of turn lets every idle unit through. It used to be
+									// cleared here, at the first idle unit, so a second idle unit took the
+									// end of turn back and force_end_turn silently did nothing (STI-22).
+									// It is now cleared once, after this pass.
+									if(!IsForceEndingTurn())
 									{
 										ASSERT(GC.getGame().getActivePlayer() == player.GetID(), "slewis - We should not need to resolve ambiguous end turns for the AI or remotely.");
 										if(player.isLocalPlayer() && gDLL->sendTurnUnready())
+										{
 											player.setEndTurn(false);
+											SendTurnEndCancelledToPipe(pLoopUnit, "UNIT_NEEDS_ORDERS");
+										}
 									}
 								}
 							}
 						}
 					}
 					while(bRepeatAutomoves && iRepeatPassCount--);
+
+					// The forced end of turn has now covered every unit of this player (STI-22)
+					if(IsForceEndingTurn() && player.isEndTurn() && player.GetID() == getActivePlayer())
+						SetForceEndingTurn(false);
 
 					// slewis - I changed this to only be the AI because human players should have the tools to deal with this now
 					if(!player.isHuman(ISHUMAN_AI_UNITS))
