@@ -17,6 +17,7 @@
 #include "cvStopWatch.h"
 #include "CvTypes.h"
 #include "CvMilitaryAI.h"
+#include "PipeViews.h"
 
 // must be included after all other headers
 #include "LintFree.h"
@@ -756,6 +757,7 @@ void CvHomelandAI::PlotExplorerMoves()
 	for(CHomelandUnitArray::iterator it = m_CurrentMoveUnits.begin(); it != m_CurrentMoveUnits.end(); ++it)
 	{
 		CvUnit* pUnit = m_pPlayer->getUnit(it->GetID());
+		const bool bPlayerWantsExploring = pUnit->IsAutomated() && m_pPlayer->isHuman(ISHUMAN_AI_UNITS) && IsUnattendedGame();
 		//try multiple times in case an explorer targets a near plot and doesn't use up all movement
 		int iFailsafe = 0;
 		while (pUnit->canMove() && ++iFailsafe<10)
@@ -764,8 +766,15 @@ void CvHomelandAI::PlotExplorerMoves()
 
 		if (pUnit->canMove())
 		{
+			//in games that the launcher started, a unit that is only held up for now (by an enemy, say) waits
+			//for the next turn and keeps exploring. It asks for orders when there is nothing new left to find.
+			if (bPlayerWantsExploring && !pUnit->isPromotionReady() && PipeViews::HasSomethingToExplore(pUnit))
+			{
+				pUnit->SetAutomateType(AUTOMATE_EXPLORE);
+				UnitProcessed(pUnit->GetID());
+			}
 			//must be stuck ...
-			if (pUnit->IsAutomated())
+			else if (pUnit->IsAutomated())
 				pUnit->SetAutomateType(NO_AUTOMATE);
 		}
 		else
