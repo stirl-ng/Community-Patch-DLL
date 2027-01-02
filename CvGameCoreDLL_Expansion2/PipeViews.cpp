@@ -506,6 +506,19 @@ namespace
 		return pUnit;
 	}
 
+	// Why the upgrade button is grey, as its tooltip says. Empty if there is no such button or it works.
+	std::string WhyNoUpgrade(CvUnit* pUnit)
+	{
+		const UnitTypes eUpgrade = pUnit->GetUpgradeUnitType();
+		if (eUpgrade == NO_UNIT || !pUnit->CanUpgradeTo(eUpgrade, true, NULL) || pUnit->CanUpgradeRightNow(false))
+			return "";
+		if (!pUnit->canMove())
+			return "The unit has no moves left this turn";
+		CvString szReason;
+		pUnit->CanUpgradeTo(eUpgrade, false, &szReason);
+		return Str(szReason.c_str());
+	}
+
 	std::string UnitActions(int iUnit)
 	{
 		std::string body;
@@ -517,6 +530,13 @@ namespace
 		Json json;
 		json.Int("unit_id", iUnit);
 		json.Text("unit_name", Str(pUnit->getName().c_str()));
+		const std::string szNoUpgrade = WhyNoUpgrade(pUnit);
+		if (!szNoUpgrade.empty())
+		{
+			json.Text("upgrade_to", UnitName(pUnit->GetUpgradeUnitType()));
+			json.Int("upgrade_cost", pUnit->upgradePrice(pUnit->GetUpgradeUnitType()));
+			json.Text("upgrade_blocked", szNoUpgrade);
+		}
 		json.Key("actions").Open('[');
 		for (size_t i = 0; i < actions.size(); i++)
 		{
@@ -602,6 +622,12 @@ namespace
 			// Do not touch pUnit after this: many of these actions use the unit up
 			pUnit->PushMission(action.eMission, iData1, iData2, 0, false, true);
 			return Success();
+		}
+		if (request.action == "COMMAND_UPGRADE")
+		{
+			const std::string szNoUpgrade = WhyNoUpgrade(pUnit);
+			if (!szNoUpgrade.empty())
+				return Refuse("CANNOT_DO_ACTION", szNoUpgrade);
 		}
 		return Refuse("CANNOT_DO_ACTION", "The unit cannot do this now. get_unit_actions lists what it can do.");
 	}
