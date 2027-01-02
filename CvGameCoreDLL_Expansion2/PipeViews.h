@@ -63,6 +63,6 @@ namespace PipeViews
 	std::string WhyNoRangedAttack(const CvUnit* pUnit, int iX, int iY);
 	std::string WhyNoHeal(const CvUnit* pUnit);
 
-	// Can the unit walk or sail to a tile, as far as the player knows the map, from where it sees something new?
+	// Does the game's own explorer code find a place where this unit would see something new?
 	bool HasSomethingToExplore(const CvUnit* pUnit);
 }
