@@ -750,7 +750,6 @@ void CvPreconditionDlg(const char* expr, const char* szFile, unsigned int uiLine
 #ifdef CVASSERT_ENABLE
 #ifdef WIN32
 	SetPreconditionFired();
-	g_AssertTracker.LogAssert(expr, szFile, uiLine, msg);
 
 	// Log first, whatever is shown below: crashes.log sends the reader to
 	// CvAssert.log for the failed check.
