@@ -35,6 +35,18 @@ enum CvAStarNodeAddOp
 class CvUnit;
 class CvPlot;
 
+// An enemy combat unit that a tactical plan has moved to a plot it does not hold on the live map
+struct SPlannedEnemy
+{
+	SPlannedEnemy() : iPlotIndex(-1), pUnit(0) {}
+	SPlannedEnemy(int iPlot, const CvUnit* unit) : iPlotIndex(iPlot), pUnit(unit) {}
+	bool operator==(const SPlannedEnemy& rhs) const { return iPlotIndex == rhs.iPlotIndex && pUnit == rhs.pUnit; }
+
+	int iPlotIndex;
+	const CvUnit* pUnit;
+};
+typedef std::vector<SPlannedEnemy> PlannedEnemyContainer;
+
 enum PathType
 {
 	//------- unit pathing
@@ -86,6 +98,7 @@ struct CvPathNodeCacheData
 	bool bIsEnemyCity:1;
 	bool bCanAirliftFromPlotCity:1;
 	bool bCanAirliftFromPlotImprovement:1;
+	bool bCanSealiftFromPlotCity:1;
 	bool bCanChangePortFromPlot:1;
 	bool bIsVisibleEnemyUnit:1;
 	bool bIsVisibleEnemyCombatUnit:1;
@@ -101,6 +114,17 @@ struct CvPathNodeCacheData
 
 	//tell us when to update the cache ...
 	unsigned short iGenerationID;
+
+	//end turn danger for the current search, computed on first use
+	//mutable because the cost functions get this struct as const
+	mutable int iEndTurnDanger;
+	mutable bool bEndTurnDangerKnown;
+
+	// Can this tile offer a non-adjacent move?
+	bool hasTransport() const
+	{
+		return bCanAirliftFromPlotCity || bCanAirliftFromPlotImprovement || bCanSealiftFromPlotCity || bCanChangePortFromPlot;
+	}
 
 	//housekeeping
 	CvPathNodeCacheData() { clear(); }
@@ -132,12 +156,13 @@ public:
 
 	bool m_bIsOpen;								// Is this node on the open or closed list?
 	bool m_bIsStopNode;
+	int m_iOpenListIndex;						// Position in the open list heap, -1 if not open
 	CvAStarNode* m_pParent;						// Parent in current path
 
 	CvAStarNode** m_apNeighbors; 				// For faster neighbor lookup (potential children) - always 6 - not affected by clear()
 	std::vector<CvAStarNode*> m_apChildren;		// Nodes we could reach from this node - maybe be more than 6 because of "extrachildren"
 
-	CvPathNodeCacheData m_kCostCacheData;		// some things we want to calculate only once
+	mutable CvPathNodeCacheData m_kCostCacheData;		// some things we want to calculate only once
 };
 
 //-------------------------------------------------------------------------------------------------
@@ -185,6 +210,7 @@ struct SPathFinderUserData
 	int					iMinMovesLeft;
 	int					iStartMoves;
 	PlotIndexContainer	plotsToIgnoreForZOC;
+	PlannedEnemyContainer	plannedEnemies;		//enemies a tactical plan has moved, read with MOVEFLAG_SELECTIVE_ZOC
 };
 
 //-------------------------------------------------------------------------------------------------
@@ -203,7 +229,7 @@ struct SPathNode
 		y = p ? p->m_iY : -1;
 		turns = p ? p->m_iTurns : 0;
 		moves = p ? p->m_iMoves : 0;
-		stopnode = p ? p->m_bIsStopNode : 0;
+		stopnode = p ? p->m_bIsStopNode : false;
 	}
 
 	bool operator==(const SPathNode& other) const
@@ -257,9 +283,6 @@ struct SMovePlot
 	//this ignores the turns/moves so std::find with just a plot index should work
 	bool operator==(const SMovePlot& rhs) const { return iPlotIndex==rhs.iPlotIndex; }
 	bool operator<(const SMovePlot& rhs) const { return iPlotIndex<rhs.iPlotIndex; }
-
-	//for the step finder normally turns==steps, but sometimes we want effective path length from cost
-	int effectivePathLength(int iMovesPerTurn) const;
 };
 
 struct ReachablePlots_EqualRangeComparison
@@ -284,6 +307,7 @@ public:
 	size_t size() const { return storage.size(); }
 	bool empty() const { return storage.empty(); }
 	void clear() { storage.clear(); lookup.clear(); }
+	void swap(ReachablePlots& other) { storage.swap(other.storage); lookup.swap(other.lookup); }
 
 	iterator find(int iPlotIndex);
 	const_iterator find(int iPlotIndex) const;
@@ -355,8 +379,16 @@ struct PrNodeIsBetter
 	//greater than is intended! the lowest cost should be first
 	bool operator()(const CvAStarNode* lhs, const CvAStarNode* rhs) const
 	{ 
-		//apparently there's a rule, when total cost is equal, prefer lower h (heuristic cost)
-		return lhs->m_iTotalCost > rhs->m_iTotalCost || (lhs->m_iTotalCost == rhs->m_iTotalCost && lhs->m_iHeuristicCost > rhs->m_iHeuristicCost); 
+		if (lhs->m_iTotalCost != rhs->m_iTotalCost)
+			return lhs->m_iTotalCost > rhs->m_iTotalCost;
+		if (lhs->m_iHeuristicCost != rhs->m_iHeuristicCost)
+			return lhs->m_iHeuristicCost > rhs->m_iHeuristicCost;
+		// Break cost ties by plot order, then prefer the normal layer to a stop node.
+		if (lhs->m_iY != rhs->m_iY)
+			return lhs->m_iY > rhs->m_iY;
+		if (lhs->m_iX != rhs->m_iX)
+			return lhs->m_iX > rhs->m_iX;
+		return lhs->m_bIsStopNode > rhs->m_bIsStopNode;
 	}
 };
 

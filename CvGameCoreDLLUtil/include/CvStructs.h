@@ -1,4 +1,6 @@
-#pragma once 
+#pragma once
+#ifndef INCLUDED_CV_STRUCTS
+#define INCLUDED_CV_STRUCTS
 
 struct CvColorA 
 {
@@ -237,3 +239,4 @@ struct UnitMoveRate
 	int   m_iPathSubdivision;
 };
 
+#endif

@@ -34,10 +34,10 @@
 /// Constructor
 CvAIOperation::CvAIOperation(int iID, PlayerTypes eOwner, PlayerTypes eEnemy, AIOperationTypes eType, ArmyType eMoveType)
     : m_iID(iID),
-      m_eOwner(eOwner),
       m_eType(eType),
-      m_eEnemy(eEnemy),
-      m_eArmyType(eMoveType)
+      m_eArmyType(eMoveType),
+      m_eOwner(eOwner),
+      m_eEnemy(eEnemy)
 {
     Reset();
 }
@@ -75,6 +75,8 @@ void CvAIOperation::Reset()
 	m_iLastTurnMoved = -1;
 	m_iTurnStarted = -1;
 	m_iDistanceMusterToTarget = -1;
+	for (int iSlot = 0; iSlot < NUM_TACTICAL_FLAVOR_SLOTS; iSlot++)
+		m_aiTacticalFlavorModifier[iSlot] = 0;
 	m_progressToTarget.clear();
 }
 
@@ -236,25 +238,31 @@ int CvAIOperation::GetGatherTolerance(CvArmyAI* pArmy, CvPlot* pPlot) const
 
 	// Find out how many units are trying to gather
 	int iNumUnits = pArmy->GetNumSlotsFilled();
-	int iRange = (iNumUnits < 5) ? 4 : 3;
+	int iRange = (iNumUnits < 5) ? 4 : 3; // FIXME: should be ? 3 : 4, but needs AI testing (see #13711)
 
-	//naval needs more space without ocean travel.
-	if (IsNavalOperation() && !GET_PLAYER(pArmy->GetOwner()).CanCrossOcean())
+	// Naval operations need more space without ocean travel.
+	const bool bNaval = IsNavalOperation();
+	if (bNaval && !GET_PLAYER(pArmy->GetOwner()).CanCrossOcean())
 		iRange++;
 
+	bool bCheckOcean = bNaval;
+	bool bCoastalOnly = false;
 	for (int i=0; i<RING2_PLOTS; i++)
 	{
 		CvPlot* pLoopPlot = iterateRingPlots(pPlot,i);
 		if (!pLoopPlot)
 			continue;
 
-		if (!IsNavalOperation() && pLoopPlot->isWater())
+		if (pLoopPlot->isWater() != bNaval)
 			continue;
 
-		if (IsNavalOperation() && !pLoopPlot->isWater())
-			continue;
-
-		if (IsNavalOperation() && !pArmy->IsAllOceanGoing() && pLoopPlot->isDeepWater())
+		// Check the fleet once, on the first water plot. Walking the army can also clear duplicate slots.
+		if (bCheckOcean)
+		{
+			bCoastalOnly = !pArmy->IsAllOceanGoing();
+			bCheckOcean = false;
+		}
+		if (bCoastalOnly && pLoopPlot->isDeepWater())
 			continue;
 
 		if (pLoopPlot->canPlaceCombatUnit(GetOwner()))
@@ -493,7 +501,7 @@ int CvAIOperation::GrabUnitsFromTheReserves(CvPlot* pMusterPlot, CvPlot* pTarget
 			if (!vUnfriendlyMajors.empty())
 			{
 				if (pLoopUnit->getDomainType() == DOMAIN_LAND && TacticalAIHelpers::IsPlayerCitadel(pLoopUnit->plot(), pLoopUnit->getOwner()) && pLoopUnit->plot()->IsBorderLand(pLoopUnit->getOwner(), vUnfriendlyMajors))
-					iExtraScore += 42;
+					iExtraScore -= 42;
 			}
 
 			choices.push_back(OptionWithScore<int>(pLoopUnit->GetID(), 10000 + pLoopUnit->GetPower() + iExtraScore - iTurnsToReachCheckpoint * 30));
@@ -745,8 +753,7 @@ bool CvAIOperation::Move()
 		return false;
 	}
 
-	float fOldVarX;
-	float fOldVarY;
+	float fOldVarX = 0.f, fOldVarY = 0.f;
 	CvPlot* pOldCOM = pThisArmy->GetCenterOfMass(false,&fOldVarX,&fOldVarY);
 
 	//todo: move the relevant code from tactical AI to operations
@@ -760,6 +767,8 @@ bool CvAIOperation::Move()
 	case ARMY_TYPE_NAVAL:
 	case ARMY_TYPE_COMBINED:
 		GET_PLAYER(m_eOwner).GetTacticalAI()->PlotArmyMovesCombat(pThisArmy);
+		break;
+	case ARMY_TYPE_AIR:
 		break;
 	default:
 		return false;
@@ -775,11 +784,10 @@ bool CvAIOperation::Move()
 	//exclude rapid response ops etc
 	if (pThisArmy->GetNumSlotsFilled()>3)
 	{
-		float fNewVarX;
-		float fNewVarY;
+		float fNewVarX = 0.f, fNewVarY = 0.f;
 		//center of mass should be moving
 		CvPlot* pNewCOM = pThisArmy->GetCenterOfMass(false, &fNewVarX, &fNewVarY);
-		if (pNewCOM == pOldCOM && fNewVarX >= max(5.f, fOldVarX) && fNewVarY >= max(5.f, fOldVarY))
+		if (pNewCOM && pNewCOM == pOldCOM && fNewVarX >= max(5.f, fOldVarX) && fNewVarY >= max(5.f, fOldVarY))
 		{
 			OutputDebugString(CvString::format("Warning: Operation %d with army at (%d,%d) not making movement progress!\n", m_iID, pNewCOM->getX(), pNewCOM->getY()).c_str());
 		}
@@ -987,6 +995,9 @@ void CvAIOperation::Serialize(AIOperation& aiOperation, Visitor& visitor)
 	visitor(aiOperation.m_viListOfUnitsWeStillNeedToBuild);
 	visitor(aiOperation.m_viListOfUnitsCitiesHaveCommittedToBuild);
 	visitor(aiOperation.m_iDistanceMusterToTarget);
+
+	if (visitor.isSaving() || GC.getSaveVersion() >= CvGlobals::SAVE_VERSION_AI_OVERRIDES)
+		visitor(aiOperation.m_aiTacticalFlavorModifier);
 }
 
 /// Read serialized data
@@ -1838,7 +1849,7 @@ bool CvAIOperationCivilian::CheckTransitionToNextStage()
 		}
 	case ARMYAISTATE_MOVING_TO_DESTINATION:
 		{
-			if(pCivilian && pCivilian->plot() == GetTargetPlot())
+			if(pCivilian && (pCivilian->plot() == GetTargetPlot() || ((GetCivilianType() == UNITAI_DIPLOMAT || GetCivilianType() == UNITAI_MUSICIAN || GetCivilianType() == UNITAI_MERCHANT) && pCivilian->plot()->getOwner() == GetTargetPlot()->getOwner())))
 			{
 				pThisArmy->SetArmyAIState(ARMYAISTATE_AT_DESTINATION);
 				m_eCurrentState = AI_OPERATION_STATE_AT_TARGET;
@@ -1958,9 +1969,11 @@ bool CvAIOperationCivilianFoundCity::PerformMission(CvUnit* pSettler)
 			CvCity* pCity = pCityPlot->getPlotCity();
 			if (pCity != NULL)
 			{
+				// Read the cached found value only: the lazy update behind getFoundValue() would make
+				// logging change the game (the update would run here, after the city is founded).
 				CvString strMsg;
-				strMsg.Format("City founded (%s) at (%d:%d), plot value %d, q%d", pCity->getName().c_str(), 
-					pCityPlot->getX(), pCityPlot->getY(), pCityPlot->getFoundValue(m_eOwner), GET_PLAYER(m_eOwner).GetSettlePlotQualityMeasure(pCityPlot));
+				strMsg.Format("City founded (%s) at (%d:%d), plot value %d, q%d", pCity->getName().c_str(),
+					pCityPlot->getX(), pCityPlot->getY(), GET_PLAYER(m_eOwner).getPlotFoundValueNoUpdate(pCityPlot->getX(), pCityPlot->getY()), GET_PLAYER(m_eOwner).GetSettlePlotQualityMeasureNoUpdate(pCityPlot));
 				LogOperationSpecialMessage(strMsg);
 			}
 		}
@@ -2065,47 +2078,53 @@ CvPlot* CvAIOperationCivilianFoundCity::FindBestTargetForUnit(CvUnit* pUnit)
 /// If at target, cash in; if at muster point, merge merchant and escort and move out
 bool CvAIOperationCivilianMerchantDelegation::PerformMission(CvUnit* pMerchant)
 {
-	//we don't actually have to be exactly at the target plot
-	//in fact we cannot go there if it's a city
-	if (!pMerchant || plotDistance(*pMerchant->plot(), *GetTargetPlot()) > 1 || !pMerchant->canMove())
+	CvPlot* pTargetPlot = GetTargetPlot();
+	if (!pMerchant || !pTargetPlot || !pMerchant->plot() || pMerchant->plot()->getOwner() != pTargetPlot->getOwner() || !pMerchant->canMove())
 		return false;
 
-	//venetian merchant sometimes wants to buy the whole shop
-	if (pMerchant->canBuyCityState(pMerchant->plot()) && !GET_PLAYER(m_eOwner).GreatMerchantWantsCash())
+	PlayerTypes eTargetPlayer = pTargetPlot->getOwner();
+	bool bWantsPurchase = !GET_PLAYER(m_eOwner).GreatMerchantWantsCash(eTargetPlayer);
+
+	// Purchase the City-State if it's worth acquiring
+	if (bWantsPurchase && pMerchant->canBuyCityState(pMerchant->plot()))
 	{
+		if (GC.getLogging() && GC.getAILogging())
+		{
+			CvString strMsg;
+			strMsg.Format("Great Merchant buying city-state at (%d:%d)", pMerchant->getX(), pMerchant->getY());
+			LogOperationSpecialMessage(strMsg);
+		}
+
 		pMerchant->PushMission(CvTypes::getMISSION_BUY_CITY_STATE());
-		if(GC.getLogging() && GC.getAILogging())
+		return true;
+	}
+
+	// Otherwise perform a Trade Mission
+	if (pMerchant->canTrade(pMerchant->plot()))
+	{
+		if (GC.getLogging() && GC.getAILogging())
 		{
 			CvString strMsg;
-			strMsg.Format("Great Merchant buying city-state at (%d:%d)", pMerchant->plot()->getX(), pMerchant->plot()->getY());
+			strMsg.Format("Great Merchant finishing trade mission at (%d:%d)", pMerchant->getX(), pMerchant->getY());
 			LogOperationSpecialMessage(strMsg);
 		}
 
-		return true;
-	}
-	else if (pMerchant->canTrade(pMerchant->plot()))
-	{
 		pMerchant->PushMission(CvTypes::getMISSION_TRADE());
-		if(GC.getLogging() && GC.getAILogging())
-		{
-			CvString strMsg;
-			strMsg.Format("Great Merchant finishing trade mission at (%d:%d)", pMerchant->plot()->getX(), pMerchant->plot()->getY());
-			LogOperationSpecialMessage(strMsg);
-		}
-
 		return true;
 	}
-	else
+
+	// Look for another eligible plot belonging to the same City-State
+	CvPlot** aNeighbors = GC.getMap().getNeighborsUnchecked(pMerchant->plot());
+	for (int iI = 0; iI < NUM_DIRECTION_TYPES; iI++)
 	{
-		//uh, this should not happen? look for a neighboring plot
-		CvPlot** aNeighbors = GC.getMap().getNeighborsUnchecked(pMerchant->plot());
-		for (int iI = 0; iI < NUM_DIRECTION_TYPES; iI++)
+		CvPlot* pNeighbor = aNeighbors[iI];
+		if (!pNeighbor || pNeighbor->getOwner() != eTargetPlayer)
+			continue;
+
+		if (pMerchant->canTrade(pNeighbor) || (bWantsPurchase && pMerchant->canBuyCityState(pNeighbor)))
 		{
-			if (aNeighbors[iI] && pMerchant->canTrade(aNeighbors[iI]))
-			{
-				pMerchant->PushMission(CvTypes::getMISSION_MOVE_TO(), aNeighbors[iI]->getX(), aNeighbors[iI]->getY());
-				return false; //try again next turn
-			}
+			pMerchant->PushMission(CvTypes::getMISSION_MOVE_TO(), pNeighbor->getX(), pNeighbor->getY());
+			return false;
 		}
 	}
 
@@ -2113,15 +2132,22 @@ bool CvAIOperationCivilianMerchantDelegation::PerformMission(CvUnit* pMerchant)
 	return false;
 }
 
-/// Find the plot where we want to settler
+/// Locate our target tile for this trade or buyout mission
 CvPlot* CvAIOperationCivilianMerchantDelegation::FindBestTargetForUnit(CvUnit* pUnit)
 {
-	if(!pUnit)
+	if (!pUnit)
 		return NULL;
 
-	return GET_PLAYER(pUnit->getOwner()).GreatMerchantWantsCash() ?
-		GET_PLAYER(pUnit->getOwner()).FindBestMerchantTargetPlotForCash(pUnit) :
-		GET_PLAYER(pUnit->getOwner()).FindBestMerchantTargetPlotForPuppet(pUnit);
+	CvPlayerAI& kPlayer = GET_PLAYER(pUnit->getOwner());
+
+	if (!kPlayer.GreatMerchantWantsCash())
+	{
+		CvPlot* pTargetPlot = kPlayer.FindBestMerchantTargetPlotForPuppet(pUnit);
+		if (pTargetPlot)
+			return pTargetPlot;
+	}
+
+	return kPlayer.FindBestMerchantTargetPlotForCash(pUnit);
 }
 
 ////////////////////////////////////////////////////////////////////////////////
@@ -2141,23 +2167,22 @@ CvPlot* CvAIOperationCivilianDiplomatDelegation::FindBestTargetForUnit(CvUnit* p
 
 bool CvAIOperationCivilianDiplomatDelegation::PerformMission(CvUnit* pDiplomat)
 {
-	//we don't actually have to be exactly at the target plot
-	//in fact we cannot go there if it's a city
-	if (!pDiplomat || plotDistance(*pDiplomat->plot(), *GetTargetPlot()) > 1 || !pDiplomat->canMove())
+	// we can perform this mission on any plot of the target city-state
+	if (!pDiplomat || !GetTargetPlot() || !pDiplomat->plot() || pDiplomat->plot()->getOwner() != GetTargetPlot()->getOwner() || !pDiplomat->canMove())
 		return false;
 
-	if(pDiplomat->canTrade(pDiplomat->plot()))
+	if (pDiplomat->canTrade(pDiplomat->plot()))
 	{
-		//this is not an embassy, this is for influence
-		pDiplomat->PushMission(CvTypes::getMISSION_TRADE());
-
-		if(GC.getLogging() && GC.getAILogging())
+		if (GC.getLogging() && GC.getAILogging())
 		{
 			CvString strMsg;
 			CvCity* pTargetCity = GET_PLAYER(pDiplomat->plot()->getOwner()).getCapitalCity();
 			strMsg.Format("Great Diplomat finishing Diplomatic Mission at %s", pTargetCity ? pTargetCity->getName().c_str() : "UNKNOWN");
 			LogOperationSpecialMessage(strMsg);
 		}
+
+		//this is not an embassy, this is for influence
+		pDiplomat->PushMission(CvTypes::getMISSION_TRADE());
 		return true;
 	}
 	else
@@ -2166,7 +2191,7 @@ bool CvAIOperationCivilianDiplomatDelegation::PerformMission(CvUnit* pDiplomat)
 		CvPlot** aNeighbors = GC.getMap().getNeighborsUnchecked(pDiplomat->plot());
 		for (int iI = 0; iI < NUM_DIRECTION_TYPES; iI++)
 		{
-			if (aNeighbors[iI] && pDiplomat->canTrade(aNeighbors[iI]))
+			if (aNeighbors[iI] && aNeighbors[iI]->getOwner() == GetTargetPlot()->getOwner() && pDiplomat->canTrade(aNeighbors[iI]))
 			{
 				pDiplomat->PushMission(CvTypes::getMISSION_MOVE_TO(), aNeighbors[iI]->getX(), aNeighbors[iI]->getY());
 				return false; //try again next turn
@@ -2182,31 +2207,31 @@ bool CvAIOperationCivilianDiplomatDelegation::PerformMission(CvUnit* pDiplomat)
 // CvAIOperationCivilianConcertTour
 ////////////////////////////////////////////////////////////////////////////////
 
-/// Find the plot where we want to settler
+/// Find the plot where we want to settle
 CvPlot* CvAIOperationCivilianConcertTour::FindBestTargetForUnit(CvUnit* pUnit)
 {
 	if(!pUnit)
 		return NULL;
 
-	return GET_PLAYER(pUnit->getOwner()).FindBestMusicianTargetPlot(pUnit);
+	PlayerTypes eUselessReferenceVariable = NO_PLAYER;
+	return GET_PLAYER(pUnit->getOwner()).FindBestMusicianTargetPlot(pUnit, eUselessReferenceVariable);
 }
 
 bool CvAIOperationCivilianConcertTour::PerformMission(CvUnit* pMusician)
 {
-	//we don't actually have to be exactly at the target plot
-	//in fact we cannot go there if it's a city
-	if (!pMusician || plotDistance(*pMusician->plot(), *GetTargetPlot()) > 1 || !pMusician->canMove())
+	// we can perform this mission on any plot of the target player
+	if (!pMusician || !GetTargetPlot() || !pMusician->plot() || pMusician->plot()->getOwner() != GetTargetPlot()->getOwner() || !pMusician->canMove())
 		return false;
 
-	if(pMusician->canBlastTourism(pMusician->plot()))
+	if (pMusician->canBlastTourism(pMusician->plot()))
 	{
-		pMusician->PushMission(CvTypes::getMISSION_ONE_SHOT_TOURISM());
-		if(GC.getLogging() && GC.getAILogging())
+		if (GC.getLogging() && GC.getAILogging())
 		{
 			CvString strMsg;
-			strMsg.Format("Great Musician performing concert tour at (%d:%d)", pMusician->plot()->getX(), pMusician->plot()->getY());
+			strMsg.Format("Great Musician performing concert tour at (%d:%d)", pMusician->getX(), pMusician->getY());
 			LogOperationSpecialMessage(strMsg);
 		}
+		pMusician->PushMission(CvTypes::getMISSION_ONE_SHOT_TOURISM());
 		return true;
 	}
 	else
@@ -2215,7 +2240,7 @@ bool CvAIOperationCivilianConcertTour::PerformMission(CvUnit* pMusician)
 		CvPlot** aNeighbors = GC.getMap().getNeighborsUnchecked(pMusician->plot());
 		for (int iI = 0; iI < NUM_DIRECTION_TYPES; iI++)
 		{
-			if (aNeighbors[iI] && pMusician->canBlastTourism(aNeighbors[iI]))
+			if (aNeighbors[iI] && aNeighbors[iI]->getOwner() == GetTargetPlot()->getOwner() && pMusician->canBlastTourism(aNeighbors[iI]))
 			{
 				pMusician->PushMission(CvTypes::getMISSION_MOVE_TO(), aNeighbors[iI]->getX(), aNeighbors[iI]->getY());
 				return false; //try again next turn
@@ -2387,10 +2412,15 @@ AIOperationAbortReason CvAIOperationCarrierGroup::VerifyOrAdjustTarget(CvArmyAI*
 		return NO_ABORT_REASON;
 
 	//carrier should retreat
-	if (GetArmy(0)->GetFirstUnit()->isProjectedToDieNextTurn())
+	CvUnit* pCarrier = pArmy->GetFirstUnit();
+	if (pCarrier->isProjectedToDieNextTurn())
 		return AI_ABORT_HALF_STRENGTH;
 
-	CvPlot* pCurrentPosition = GetArmy(0)->GetCurrentPlot();
+	// Use the carrier's position so changing the goal cannot change the fleet's location.
+	CvPlot* pCurrentPosition = pCarrier->plot();
+	if (!pCurrentPosition->isWater())
+		if (CvPlot* pHarborWater = MilitaryAIHelpers::GetCoastalWaterNearPlot(pCurrentPosition, true))
+			pCurrentPosition = pHarborWater;
 	CvPlot* pNewTarget = NULL;
 
 	//this includes the zone we are currently targeting
@@ -2470,7 +2500,7 @@ set<int> CvAIOperationCarrierGroup::GetPossibleDeploymentZones() const
 					for (size_t i=0; i<GET_PLAYER(m_eOwner).getNumAIOperations(); i++)
 					{
 						CvAIOperation* pOp = GET_PLAYER(m_eOwner).getAIOperationByIndex(i);
-						if (pOp->GetOperationType() != AI_OPERATION_CARRIER_GROUP)
+						if (pOp == this || pOp->GetOperationType() != AI_OPERATION_CARRIER_GROUP)
 							continue;
 
 						//this is the interesting check
@@ -2521,7 +2551,7 @@ void CvAIOperationCityAttackNaval::Init(CvCity* pTarget, CvCity* pMuster)
 		}
 	}
 
-	if(pMuster == NULL || !pMuster->isCoastal())
+	if(pTarget != NULL && (pMuster == NULL || !pMuster->isCoastal()))
 	{
 		pMuster = OperationalAIHelpers::GetClosestFriendlyCoastalCity(m_eOwner,pTarget->plot(), 1);
 	}
@@ -2691,9 +2721,10 @@ bool CvAIOperationNukeAttack::CheckTransitionToNextStage()
 								CvPlot* pFleePlot = GC.getMap().plotByIndexUnchecked(it->iPlotIndex);
 								if (plotDistance(*pFleePlot, *pTargetPlot) > iBlastRadius)
 								{
-									if (!pBestPlot || iBestDanger < pLoopUnit->GetDanger(pFleePlot))
+									int iFleeDanger = pLoopUnit->GetDanger(pFleePlot);
+									if (!pBestPlot || iFleeDanger < iBestDanger)
 									{
-										iBestDanger = pLoopUnit->GetDanger(pLoopPlot);
+										iBestDanger = iFleeDanger;
 										pBestPlot = pFleePlot;
 									}
 								}
@@ -2975,7 +3006,6 @@ void CvAIOperationCivilian::Write(FDataStream& kStream) const
 AIOperationAbortReason CvAIOperationCivilianMerchantDelegation::VerifyOrAdjustTarget(CvArmyAI* pArmy)
 {
 	AIOperationAbortReason result = CvAIOperationCivilian::VerifyOrAdjustTarget(pArmy);
-
 	if (result != NO_ABORT_REASON)
 		return result;
 
@@ -2983,16 +3013,19 @@ AIOperationAbortReason CvAIOperationCivilianMerchantDelegation::VerifyOrAdjustTa
 	if (!pCivilian)
 		return AI_ABORT_LOST_CIVILIAN;
 
-	if (GetTargetPlot()==NULL || !pCivilian->canTrade( GetTargetPlot() ))
-		RetargetCivilian(pCivilian, pArmy);
+	CvPlot* pTargetPlot = GetTargetPlot();
+	if (!pTargetPlot || (!pCivilian->canTrade(pTargetPlot) && (!pCivilian->canBuyCityState(pTargetPlot) || GET_PLAYER(m_eOwner).GreatMerchantWantsCash(pTargetPlot->getOwner()))))
+	{
+		if (!RetargetCivilian(pCivilian, pArmy))
+			return AI_ABORT_NO_TARGET;
+	}
 
-	return (GetTargetPlot() != NULL) ? NO_ABORT_REASON : AI_ABORT_NO_TARGET;
+	return NO_ABORT_REASON;
 }
 
 AIOperationAbortReason CvAIOperationCivilianDiplomatDelegation::VerifyOrAdjustTarget(CvArmyAI* pArmy)
 {
 	AIOperationAbortReason result = CvAIOperationCivilian::VerifyOrAdjustTarget(pArmy);
-
 	if (result != NO_ABORT_REASON)
 		return result;
 
@@ -3000,23 +3033,33 @@ AIOperationAbortReason CvAIOperationCivilianDiplomatDelegation::VerifyOrAdjustTa
 	if (!pCivilian)
 		return AI_ABORT_LOST_CIVILIAN;
 
-	bool bRetarget = false;
-	if (GetTargetPlot() == NULL || !pCivilian->canTrade(GetTargetPlot()))
-	{
-		RetargetCivilian(pCivilian, pArmy);
-		bRetarget = true;
-	}
+	bool bValidTarget = false;
+	CvPlot* pTargetPlot = GetTargetPlot();
 
-	if (!bRetarget)
+	if (pTargetPlot && pCivilian->canTrade(pTargetPlot))
 	{
-		CvCity* pTargetCity = GetTargetPlot()->getOwningCity();
-		if (pTargetCity == NULL || GET_PLAYER(pCivilian->getOwner()).ScoreCityForMessenger(pTargetCity, pCivilian) <= 0)
+		PlayerTypes eTargetPlayer = pTargetPlot->getOwner();
+		if (eTargetPlayer != NO_PLAYER && GET_PLAYER(eTargetPlayer).isMinorCiv())
 		{
-			RetargetCivilian(pCivilian, pArmy);
+			CvPlayerAI& kOurPlayer = GET_PLAYER(m_eOwner);
+			CvPlayer& kTargetPlayer = GET_PLAYER(eTargetPlayer);
+
+			int iLoop = 0;
+			for (CvCity* pCity = kTargetPlayer.firstCity(&iLoop); pCity; pCity = kTargetPlayer.nextCity(&iLoop))
+			{
+				if (kOurPlayer.ScoreCityForMessenger(pCity, pCivilian) > 0)
+				{
+					bValidTarget = true;
+					break;
+				}
+			}
 		}
 	}
 
-	return (GetTargetPlot() != NULL) ? NO_ABORT_REASON : AI_ABORT_NO_TARGET;
+	if (!bValidTarget && !RetargetCivilian(pCivilian, pArmy))
+		return AI_ABORT_NO_TARGET;
+
+	return NO_ABORT_REASON;
 }
 
 AIOperationAbortReason CvAIOperationCivilianConcertTour::VerifyOrAdjustTarget(CvArmyAI* pArmy)
@@ -3030,10 +3073,13 @@ AIOperationAbortReason CvAIOperationCivilianConcertTour::VerifyOrAdjustTarget(Cv
 	if (!pCivilian)
 		return AI_ABORT_LOST_CIVILIAN;
 
-	if (GetTargetPlot()==NULL || !pCivilian->canBlastTourism( GetTargetPlot() ))
-		RetargetCivilian(pCivilian, pArmy);
+	if (GetTargetPlot() == NULL || !pCivilian->canBlastTourism(GetTargetPlot()))
+	{
+		if (!RetargetCivilian(pCivilian, pArmy))
+			return AI_ABORT_NO_TARGET;
+	}
 
-	return (GetTargetPlot() != NULL) ? NO_ABORT_REASON : AI_ABORT_NO_TARGET;
+	return NO_ABORT_REASON;
 }
 
 //----------------------------------------------
@@ -3173,7 +3219,7 @@ CvPlot* OperationalAIHelpers::FindClosestBarbarianCamp(PlayerTypes ePlayer, CvPl
 				{
 					//check if we can go there, some camps are remote in mountains or behind foreign territory
 					SPathFinderUserData data(ePlayer, PT_ARMY_LAND, BARBARIAN_PLAYER, 23);
-					SPath path = GC.GetStepFinder().GetPath(pLoopCity->plot(), pBestPlot, data);
+					SPath path = GC.GetStepFinder().GetPath(pLoopCity->plot(), pPlot, data);
 					if (!!path)
 					{
 						pBestPlot = pPlot;

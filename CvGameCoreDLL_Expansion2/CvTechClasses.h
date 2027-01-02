@@ -16,6 +16,8 @@ class CvTechAI;
 
 #include "CvInfos.h"
 
+#include "Lua/!CvScriptingUID.h"
+
 //++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++
 //  CLASS:      CvTechEntry
 //!  \brief		A single entry in the tech tree
@@ -160,7 +162,7 @@ private:
 	int* m_piPrereqOrTechs;
 	int* m_piPrereqAndTechs;
 	bool* m_pabFreePromotion;
-	int** m_ppiTechYieldChanges;
+	Lazy2DArray m_ppiTechYieldChanges;
 	int m_iHappiness;
 	bool m_bCorporationsEnabled;
 	int m_iEurekaPerMillion;
@@ -250,7 +252,9 @@ public:
 	int GetResearchTurnsLeftTimes100(TechTypes eTech, bool bOverflow, int iAssumedResearchRate=-1) const;
 	int GetNumTechsCanBeResearched() const;
 	CvTechXMLEntries* GetTechs() const;
-	int GetResearchCost(TechTypes eTech) const;
+	int GetResearchCityModifierTimes100(int iCityOffset = 0) const;
+	int GetResearchOneMoreCityModifierTimes100(int iCityOffset = 0) const;
+	int GetResearchCost(TechTypes eTech, bool bIgnoreCities = false, int iCityOffset = 0) const;
 	int GetResearchProgressTimes100(TechTypes eTech) const;
 	int GetMedianTechResearch() const;
 
@@ -293,11 +297,13 @@ FDataStream& operator<<(FDataStream&, const CvPlayerTechs&);
 //!  - One instance for each team of civs
 //!  - Accessed by any class that needs to check technology ownership
 //++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++
-class CvTeamTechs
+class CvTeamTechs : public UIDSystem::UIDObject<CvTeamTechs>
 {
 public:
 	CvTeamTechs(void);
 	~CvTeamTechs(void);
+	static const char* getTypeName() { return "TeamTechs"; }
+	
 	void Init(CvTechXMLEntries* pTechs, CvTeam* pTeam);
 	void Uninit();
 	void Reset();
@@ -338,8 +344,6 @@ public:
 	void SetEurekaCounter(TechTypes eTech, int newEurekaCount);
 
 private:
-	int GetMaxResearchOverflow(TechTypes eTech, PlayerTypes ePlayer) const;
-
 	TechTypes m_eLastTechAcquired;
 	int m_iNumTechs;
 

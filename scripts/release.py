@@ -56,6 +56,7 @@ MODS = {
     "(3a) VP - EUI Compatibility Files": "VP EUI Compatibility.civ5proj",
     "(3b) 43 Civs Community Patch": "43 Civs Community Patch.civ5proj",
     "(4a) Squads for VP": "Squads.civ5proj",
+    "(5) Modpack Maker for VP": "Modpack Maker.civ5proj",
 }
 
 # Files to update
@@ -66,10 +67,11 @@ BUG_REPORT_YML = PROJECT_DIR / ".github" / "ISSUE_TEMPLATE" / "bug_report_v5.yml
 BUILD_DIR = PROJECT_DIR / "Build"
 OUTPUT_DIR = PROJECT_DIR / "Output"
 
-# Inno Setup paths (common installation locations)
+# Inno Setup paths (common installation locations; "Install for me only" puts it under %LOCALAPPDATA%\Programs)
 INNO_SETUP_PATHS = [
     Path(r"C:\Program Files (x86)\Inno Setup 6\ISCC.exe"),
     Path(r"C:\Program Files\Inno Setup 6\ISCC.exe"),
+    Path(os.environ.get("LOCALAPPDATA", "")) / "Programs" / "Inno Setup 6" / "ISCC.exe",
     Path(r"C:\Program Files (x86)\Inno Setup 5\ISCC.exe"),
     Path(r"C:\Program Files\Inno Setup 5\ISCC.exe"),
 ]
@@ -253,6 +255,7 @@ def update_dependency_min_versions(old_mod_version: int, new_mod_version: int):
         "(3a) VP - EUI Compatibility Files",
         "(3b) 43 Civs Community Patch",
         "(4a) Squads for VP",
+        "(5) Modpack Maker for VP",
     ]
 
     for mod_folder in dependent_mods:
@@ -939,7 +942,19 @@ def main():
     print("  3. Go to GitHub Releases and draft a new release")
     print(f"  4. Select the tag: Release-{new_version}")
     print("  5. Upload the autoinstaller and Debug.zip")
-    print("  6. Generate release notes and edit as needed")
+    print("  6. Generate release notes, then edit the description to match this template:")
+    print()
+    print("    ---")
+    print("**Release Notes Thread:**")
+    print()
+    print("**GitHub Changes Summary:** <Insert the link next to \"Full Changelog\" here>")
+    print()
+    print("## Pull Requests Summary")
+    print("<Insert pull requests list>")
+    print()
+    print("<Leave anything else that was added as part of the auto-generated notes at the end>")
+    print("    ---")
+    print()
     print("  7. Publish the release")
     print("  8. Update CivFanatics forum thread")
     print("  9. Announce on Discord")

@@ -7,17 +7,17 @@
 	------------------------------------------------------------------------------------------------------- */
 #pragma once
 
-#include "FBatchAllocate.h"
-#include "CvEnumMap.h"
-// team.h
-
 #ifndef CIV5_TEAM_H
 #define CIV5_TEAM_H
+
+#include "FBatchAllocate.h"
+#include "CvEnumMap.h"
+#include "Lua/!CvScriptingUID.h"
 
 class CvArea;
 class CvTeamTechs;
 
-class CvTeam
+class CvTeam : public UIDSystem::UIDObject<CvTeam>
 {
 private:
 	CvTeam(const CvTeam&); //hide copy constructor
@@ -26,6 +26,7 @@ private:
 public:
 	CvTeam();
 	virtual ~CvTeam();
+	static const char* getTypeName() { return "Team"; }
 
 	static CvTeam& getTeam(TeamTypes eTeam);
 	static void initStatics();
@@ -45,6 +46,8 @@ public:
 
 	void DoBarbarianTech();
 	void DoMinorCivTech();
+
+	void UpdateXPFromExploration();
 
 	void updateYield();
 
@@ -105,6 +108,10 @@ public:
 	bool isMember(PlayerTypes eID) const;
 	void updateTeamStatus();
 	void ClearWarDeclarationCache();
+
+	uint GetVisibilityHash() const;
+	void SetVisibilityHash(uint uiHash);
+	void ChangeVisibilityHash(uint uiChange);
 
 	int getCorporationsEnabledCount() const;
 	bool IsCorporationsEnabled() const;
@@ -281,6 +288,8 @@ public:
 	bool IsAllowsOpenBordersToTeam(TeamTypes eIndex) const;
 	void SetAllowsOpenBordersToTeam(TeamTypes eIndex, bool bNewValue);
 
+	int GetRemainingDisengagementTurns(TeamTypes eIndex) const;
+
 	bool IsHasDefensivePact(TeamTypes eIndex) const;
 	void SetHasDefensivePact(TeamTypes eIndex, bool bNewValue);
 
@@ -378,6 +387,10 @@ public:
 	
 	int GetBuildingDefenseModifier() const;
 	void ChangeBuildingDefenseModifier(int iChange);
+	
+	int GetNumRevealedPlots() const;
+	void ChangeNumRevealedPlots(int iChange);
+	int GetMaxNumRevealedPlots() const;
 
 	void DoTestSmallAwards();
 	bool IsSmallAwardAchieved(SmallAwardTypes eAward) const;
@@ -485,6 +498,7 @@ protected:
 	//we care about iteration speed, so use a vector over a set
 	std::vector<PlayerTypes> m_members;
 	std::map<std::pair<TeamTypes,PlayerTypes>,bool> m_cacheCanDeclareWar;
+	uint m_uiVisibilityHash; // not serialized, see CvMap::RecomputeVisibilityHashes
 	bool m_bIsMinorTeam;
 	bool m_bIsObserverTeam;
 	int m_iCorporationsEnabledCount;
@@ -521,6 +535,9 @@ protected:
 	int m_iBestPossibleRoute;
 	int m_iNumMinorCivsAttacked;
 	int m_iBuildingDefenseModifier;
+
+	int m_iNumRevealedPlots;
+	int m_iMaxNumRevealedPlots;
 
 	bool m_bMapCentering;
 	bool m_bHasTechForWorldCongress;

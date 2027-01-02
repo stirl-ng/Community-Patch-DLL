@@ -56,6 +56,7 @@ local g_pCurrentCity;
 local g_tSpecialistAssignment = {};
 
 local g_eBuildingToSell = -1;
+local g_iCityToSell = -1;
 
 ---------------------------------------------------------------
 --- Shorthand for setting a custom tooltip and adjusting its size
@@ -501,6 +502,7 @@ local function AddBuildingButton(pCity, kBuildingInfo)
 			Controls.SellBuildingPopupText:LocalizeAndSetText("TXT_KEY_SELL_BUILDING_INFO", iRefund, iMaintenance);
 
 			g_eBuildingToSell = eBuilding;
+			g_iCityToSell = pCity:GetID();
 			Show(Controls.SellBuildingConfirm);
 		end);
 	-- We have to clear the click event here or the button may retain the callback from another city!
@@ -524,11 +526,31 @@ local function AddBuildingButton(pCity, kBuildingInfo)
 end
 
 ---------------------------------------------------------------
+-- Allow shared-tile transfers into puppets without enabling other citizen controls.
+
+--- @param pCity City The city to check for eligibility to work another plot
+--- @param pPlot Plot The plot to be worked by the city
+--- @return boolean
+local function CanSwapPuppetPlot(pCity, pPlot)
+	return pCity and pPlot
+		and pCity:IsPuppet()
+		and not pCity:IsIgnoreCityForHappiness()
+		and not pPlot:IsCity()
+		and pCity:GetOwner() == Game.GetActivePlayer()
+		and pCity:GetOwner() == pPlot:GetOwner()
+		and pPlot:GetWorkingCity() ~= pCity;
+end
+
 local function PlotButtonClicked(iPlotIndex)
 	if pActivePlayer:IsTurnActive() then
 		local pCity = UI.GetHeadSelectedCity();
 		assert(pCity, "PlotButtonClicked: No city selected? How could this happen?");
-		Network.SendDoTask(pCity:GetID(), TaskTypes.TASK_CHANGE_WORKING_PLOT, iPlotIndex, -1, false);
+		local pPlot = pCity:GetCityIndexPlot(iPlotIndex);
+		if pPlot and (not UI.IsCityScreenViewingMode() or CanSwapPuppetPlot(pCity, pPlot)) then
+			-- There's still backend validation so this could do nothing if DLL decides that the city cannot work the plot
+			-- Should be MP-safe for this reason
+			Network.SendDoTask(pCity:GetID(), TaskTypes.TASK_CHANGE_WORKING_PLOT, iPlotIndex, -1, false);
+		end
 	end
 end
 
@@ -739,8 +761,8 @@ local function BuildProductionBox(pCity, ePlayer)
 		Hide(Controls.b1remove);
 	end
 
-	if ePlayer == eActivePlayer  then
-		Show(Controls.ProductionButton, Controls.PurchaseButton);
+	if ePlayer == eActivePlayer then
+		Show(Controls.AutomateProduction, Controls.ProductionButton, Controls.PurchaseButton);
 		if pCity:IsIgnoreCityForHappiness() then
 			Disable(Controls.ProductionButton, Controls.PurchaseButton);
 		elseif pCity:IsPuppet() then
@@ -750,8 +772,7 @@ local function BuildProductionBox(pCity, ePlayer)
 			Enable(Controls.ProductionButton, Controls.PurchaseButton);
 		end
 	else
-		Hide(Controls.AutomateProduction);
-		Hide(Controls.ProductionButton, Controls.PurchaseButton);
+		Hide(Controls.AutomateProduction, Controls.ProductionButton, Controls.PurchaseButton);
 	end
 end
 
@@ -1082,7 +1103,7 @@ local function UpdateWorkingHexes()
 					instance.PlotButtonImage:LocalizeAndSetToolTip(strTooltipKey);
 					instance.PlotButtonImage:SetVoid1(iCityPlotIndex);
 					instance.PlotButtonImage:RegisterCallback(Mouse.eLClick, PlotButtonClicked);
-					instance.PlotButtonImage:SetDisabled(UI.IsCityScreenViewingMode());
+					instance.PlotButtonImage:SetDisabled(UI.IsCityScreenViewingMode() and not CanSwapPuppetPlot(pCity, pPlot));
 				end
 			end
 
@@ -1506,6 +1527,17 @@ local InterfaceModeMessageHandler = {
 
 --- @param wParam KeyType
 DefaultMessageHandler[KeyEvents.KeyDown] = function (wParam)
+	-- Block most keys when the confirm popup is open
+	if not Controls.SellBuildingConfirm:IsHidden() then
+		if wParam == Keys.VK_ESCAPE or wParam == Keys.VK_RETURN then
+			Hide(Controls.SellBuildingConfirm);
+			g_eBuildingToSell = -1;
+			return true;
+		end
+
+		return false;
+	end
+
 	local eInterfaceMode = UI.GetInterfaceMode();
 	if eInterfaceMode == InterfaceModeTypes.INTERFACEMODE_PURCHASE_PLOT then
 		if wParam == Keys.VK_ESCAPE or wParam == Keys.VK_RETURN then
@@ -1514,14 +1546,8 @@ DefaultMessageHandler[KeyEvents.KeyDown] = function (wParam)
 		end
 	elseif eInterfaceMode == InterfaceModeTypes.INTERFACEMODE_SELECTION then
 		if wParam == Keys.VK_ESCAPE or wParam == Keys.VK_RETURN then
-			if Controls.SellBuildingConfirm:IsHidden() then
-				Events.SerialEventExitCityScreen();
-				return true;
-			else
-				Hide(Controls.SellBuildingConfirm);
-				g_eBuildingToSell = -1;
-				return true;
-			end
+			Events.SerialEventExitCityScreen();
+			return true;
 		elseif wParam == Keys.VK_LEFT then
 			Game.DoControl(GameInfoTypes.CONTROL_PREVCITY);
 			return true;
@@ -1838,19 +1864,6 @@ Controls.AvoidGrowthButton:RegisterCallback(Mouse.eLClick, function ()
 end);
 
 ---------------------------------------------------------------
--- Support for add-in Lua
-for addin in Modding.GetActivatedModEntryPoints("CityViewUIAddin") do
-	local addinFile = Modding.GetEvaluatedFilePath(addin.ModID, addin.Version, addin.File);
-	local strPath = addinFile.EvaluatedPath;
-
-	-- Get the absolute path and filename without extension
-	local strExtension = Path.GetExtension(strPath);
-	local strPathWithoutExtension = string.sub(strPath, 1, #strPath - #strExtension);
-
-	ContextPtr:LoadNewContext(strPathWithoutExtension);
-end
-
----------------------------------------------------------------
 --- Custom event called by ProductionPopup.lua
 --- @param bIsHide boolean
 LuaEvents.ProductionPopup.Add(function (bIsHide)
@@ -1872,9 +1885,8 @@ end);
 Controls.YesButton:RegisterCallback(Mouse.eLClick, function ()
 	Hide(Controls.SellBuildingConfirm);
 	if pActivePlayer:IsTurnActive() then
-		local pCity = UI.GetHeadSelectedCity();
-		assert(pCity, "Confirm sell building: No city selected? How could this happen?");
-		Network.SendSellBuilding(pCity:GetID(), g_eBuildingToSell);
+		-- The city whose building was clicked, not the one shown now
+		Network.SendSellBuilding(g_iCityToSell, g_eBuildingToSell);
 	end
 	g_eBuildingToSell = -1;
 end);
@@ -1941,3 +1953,28 @@ Events.GameplaySetActivePlayer.Add(function ()
 		Events.SerialEventExitCityScreen();
 	end
 end);
+
+---------------------------------------------------------------
+-- Support for add-in Lua
+local g_uiAddins = {};
+
+-- Done this way so that modpacks can insert files to the table to have them be loaded
+setmetatable(g_uiAddins, {
+	__newindex = function(_, _, value)
+		ContextPtr:LoadNewContext(value);
+		-- Intentionally not calling rawset here
+	end
+});
+
+for addin in Modding.GetActivatedModEntryPoints("CityViewUIAddin") do
+	local addinFile = Modding.GetEvaluatedFilePath(addin.ModID, addin.Version, addin.File);
+	local strPath = addinFile.EvaluatedPath;
+
+	-- Get the absolute path and filename without extension.
+	local strExtension = Path.GetExtension(strPath);
+	local strPathWithoutExtension = string.sub(strPath, 1, #strPath - #strExtension);
+
+	g_uiAddins[#g_uiAddins + 1] = strPathWithoutExtension;
+end
+
+-- Modpacks will add "g_uiAddins[#g_uiAddins + 1] = fileName" lines below

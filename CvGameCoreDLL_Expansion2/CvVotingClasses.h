@@ -11,6 +11,8 @@
 #ifndef CIV5_VOTING_CLASSES_H
 #define CIV5_VOTING_CLASSES_H
 
+#include "Lua/!CvScriptingUID.h"
+
 #define DEBUG_LEAGUES false
 
 
@@ -26,7 +28,6 @@ namespace LeagueHelpers
 	EraTypes GetNextGameEraForTrigger();
 	EraTypes GetNextGameEraForTrigger(EraTypes eThisEra);
 	bool IsBuildingForTriggerBuiltAnywhere(BuildingTypes eBuilding);
-	bool IsResolutionForTriggerActive(ResolutionTypes eType);
 
 	typedef vector<PlayerTypes> PlayerList;
 
@@ -472,12 +473,13 @@ typedef vector<CvRepealProposal> RepealProposalList;
 //!  - Tracks members and their statuses
 //!  - Queried for certain effects of active Resolutions by other game classes
 //++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++
-class CvLeague
+class CvLeague : public UIDSystem::UIDObject<CvLeague>
 {
 public:
 	CvLeague(void);
 	CvLeague(LeagueTypes eID);
 	~CvLeague(void);
+	static const char* getTypeName() { return "League"; }
 
 	struct Member {
 		Member(void);
@@ -553,6 +555,7 @@ public:
 	void ResetTurnsUntilSession();
 	int GetTurnsUntilVictorySession();
 	int GetVotesSpentThisSession();
+	int GetLastSessionEndedTurn() const;
 	LeagueSpecialSessionTypes GetLastSpecialSession() const;
 	LeagueSpecialSessionTypes GetCurrentSpecialSession() const;
 	bool CanStartSpecialSession(LeagueSpecialSessionTypes eSpecialSession);
@@ -573,6 +576,7 @@ public:
 	bool IsResolutionEffectsValid(ResolutionTypes eResolution, int iProposerChoice, CvString* sTooltipSink = NULL);
 	bool IsAnythingProposed();
 	bool IsActiveResolution(ResolutionTypes eResolution, int iProposerChoice);
+	bool IsResolutionForTriggerActive(ResolutionTypes eType) const;
 	bool IsProposed(int iResolutionID, bool bRepeal, bool bCheckOnHold = false);
 	bool IsEnactProposed(ResolutionTypes eResolution, int iProposerChoice);
 	bool IsRepealProposed(int iResolutionID) const;
@@ -710,6 +714,7 @@ public:
 	int m_iConsecutiveHostedSessions;
 	LeagueNameTypes m_eAssignedName;
 	char m_szCustomName[128];
+	int m_iLastSessionEndedTurn;
 	LeagueSpecialSessionTypes m_eLastSpecialSession;
 	LeagueSpecialSessionTypes m_eCurrentSpecialSession;
 	EnactProposalList m_vEnactProposalsOnHold;

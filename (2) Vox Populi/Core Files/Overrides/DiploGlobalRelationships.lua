@@ -3,6 +3,31 @@
 -------------------------------------------------
 include("IconSupport");
 
+local function GetDefensivePactTurnsRemaining(iPlayer, iOtherPlayer)
+	local iCurrentTurn = Game.GetGameTurn();
+	local iNumCurrentDeals = UI.GetNumCurrentDeals(iPlayer);
+
+	for iDeal = 0, iNumCurrentDeals - 1 do
+		UI.LoadCurrentDeal(iPlayer, iDeal);
+		local pDeal = UI.GetScratchDeal();
+
+		if (pDeal:GetOtherPlayer(iPlayer) == iOtherPlayer) then
+			pDeal:ResetIterator();
+			local itemType, _, finalTurn = pDeal:GetNextItem();
+
+			while (itemType ~= nil) do
+				if (itemType == TradeableItems.TRADE_ITEM_DEFENSIVE_PACT) then
+					return math.max(0, finalTurn - iCurrentTurn);
+				end
+
+				itemType, _, finalTurn = pDeal:GetNextItem();
+			end
+		end
+	end
+
+	return nil;
+end
+
 -------------------------------------------------------------------------------
 -------------------------------------------------------------------------------
 function ShowHideHandler(bIsHide, bInitState)
@@ -283,8 +308,12 @@ function InitMajorCivList()
 									local textControls = {};
 									ContextPtr:BuildInstanceForControl("TextEntryLong", textControls, controlTable.PactStack);
 									
-									--local text = Locale.Lookup("TXT_KEY_DIPLO_DP_WITH_CBP", thirdName);
-									textControls.Text:LocalizeAndSetText("TXT_KEY_DIPLO_DP_WITH_CBP", thirdName);
+									local text = Locale.Lookup("TXT_KEY_DIPLO_DP_WITH_CBP", thirdName);
+									local turnsLeft = GetDefensivePactTurnsRemaining(iOtherPlayer, iThirdPlayer);
+									if (turnsLeft ~= nil) then
+										text = text .. " (" .. Locale.Lookup("TXT_KEY_DECLARE_WAR_DEALS_TURNS_LEFT", turnsLeft) .. ")";
+									end
+									textControls.Text:SetText(text);
 								end
 							end
 						end
@@ -389,15 +418,20 @@ function InitMajorCivList()
 				end
 				
 				-- Promises (Vox Populi)
-				local function ShowPromiseTurns(iNumTurns, sDiploText)
-					if iNumTurns <= 0 then return end -- do not display "0 turns"
+				local function ShowPromiseTurns(iNumTurns, sDiploText, sExpiringText)
+					if iNumTurns < 0 then return end -- no promise active
 					local textControls = {};
 					ContextPtr:BuildInstanceForControl("TextEntryLong", textControls, controlTable.PactStack);
-					textControls.Text:LocalizeAndSetText(sDiploText, iNumTurns);
+					if iNumTurns == 0 then
+						-- promise expires after this turn
+						textControls.Text:LocalizeAndSetText(sExpiringText);
+					else
+						textControls.Text:LocalizeAndSetText(sDiploText, iNumTurns);
+					end
 				end
-				ShowPromiseTurns(pOtherPlayer:GetNumTurnsMilitaryPromise(g_iUs),  "TXT_KEY_DIPLO_MILITARY_PROMISE_TURNS");
-				ShowPromiseTurns(pOtherPlayer:GetNumTurnsExpansionPromise(g_iUs), "TXT_KEY_DIPLO_EXPANSION_PROMISE_TURNS");
-				ShowPromiseTurns(pOtherPlayer:GetNumTurnsBorderPromise(g_iUs),    "TXT_KEY_DIPLO_BORDER_PROMISE_TURNS");
+				ShowPromiseTurns(pOtherPlayer:GetNumTurnsMilitaryPromise(g_iUs),  "TXT_KEY_DIPLO_MILITARY_PROMISE_TURNS",  "TXT_KEY_DIPLO_MILITARY_PROMISE_EXPIRING");
+				ShowPromiseTurns(pOtherPlayer:GetNumTurnsExpansionPromise(g_iUs), "TXT_KEY_DIPLO_EXPANSION_PROMISE_TURNS", "TXT_KEY_DIPLO_EXPANSION_PROMISE_EXPIRING");
+				ShowPromiseTurns(pOtherPlayer:GetNumTurnsBorderPromise(g_iUs),    "TXT_KEY_DIPLO_BORDER_PROMISE_TURNS",    "TXT_KEY_DIPLO_BORDER_PROMISE_EXPIRING");
 				-- Promises END
 				
 				--controlTable.NothingLabel:SetHide(bHasEntry);

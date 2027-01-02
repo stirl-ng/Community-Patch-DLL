@@ -256,27 +256,66 @@ void CvGrandStrategyAI::DoTurn()
 			pGrandStrategy = GetAIGrandStrategies()->GetEntry(iGrandStrategiesLoop);
 			strGrandStrategyName = (CvString)pGrandStrategy->GetType();
 
-			// Base Priority looks at Personality Flavors (0 - 10) and multiplies * the Flavors attached to a Grand Strategy (0-10),
-			// so expect a number between 0 and 100 back from this
-			int iPriority = GetBaseGrandStrategyPriority(eGrandStrategy);
-
+			bool bVictoryDisabled = false;
 			int iTempPriority = 0;
 			if (strGrandStrategyName == "AIGRANDSTRATEGY_CONQUEST")
 			{
-				iTempPriority += GetConquestPriority();
+				VictoryTypes eVictory = (VictoryTypes)GC.getInfoTypeForString("VICTORY_DOMINATION", true);
+				if ((eVictory == NO_VICTORY || !GC.getGame().isVictoryValid(eVictory)) && !GC.getGame().areNoVictoriesValid())
+				{
+					bVictoryDisabled = true;
+				}
+				else
+				{
+					iTempPriority += GetConquestPriority();
+				}
 			}
 			else if (strGrandStrategyName == "AIGRANDSTRATEGY_CULTURE")
 			{
-				iTempPriority += GetCulturePriority();
+				VictoryTypes eVictory = (VictoryTypes)GC.getInfoTypeForString("VICTORY_CULTURAL", true);
+				if (eVictory == NO_VICTORY || !GC.getGame().isVictoryValid(eVictory))
+				{
+					bVictoryDisabled = true;
+				}
+				else
+				{
+					iTempPriority += GetCulturePriority();
+				}
 			}
 			else if (strGrandStrategyName == "AIGRANDSTRATEGY_UNITED_NATIONS")
 			{
-				iTempPriority += GetUnitedNationsPriority();
+				VictoryTypes eVictory = (VictoryTypes)GC.getInfoTypeForString("VICTORY_DIPLOMATIC", true);
+				if (eVictory == NO_VICTORY || !GC.getGame().isVictoryValid(eVictory))
+				{
+					bVictoryDisabled = true;
+				}
+				else
+				{
+					iTempPriority += GetUnitedNationsPriority();
+				}
 			}
 			else if (strGrandStrategyName == "AIGRANDSTRATEGY_SPACESHIP")
 			{
-				iTempPriority += GetSpaceshipPriority();
+				VictoryTypes eVictory = (VictoryTypes)GC.getInfoTypeForString("VICTORY_SPACE_RACE", true);
+				if (eVictory == NO_VICTORY || !GC.getGame().isVictoryValid(eVictory))
+				{
+					bVictoryDisabled = true;
+				}
+				else
+				{
+					iTempPriority += GetSpaceshipPriority();
+				}
 			}
+
+			if (bVictoryDisabled)
+			{
+				SetGrandStrategyPriority(eGrandStrategy, 0);
+				continue;
+			}
+
+			// Base Priority looks at Personality Flavors (0 - 10) and multiplies * the Flavors attached to a Grand Strategy (0-10),
+			// so expect a number between 0 and 100 back from this
+			int iPriority = GetBaseGrandStrategyPriority(eGrandStrategy);
 
 			//reduce the potency of these until the mid game.
 			int MaxTurn = GC.getGame().getEstimateEndTurn();
@@ -743,9 +782,13 @@ int CvGrandStrategyAI::GetConquestPriority()
 					{
 						iPriorityBonus += pEntry->GetCombatModifierEnemyCities();
 					}
-					if (pEntry->GetCombatVersusOtherReligionTheirLands() > 0)
+					if (pEntry->GetCombatBonusTheirLands() > 0)
 					{
-						iPriorityBonus += pEntry->GetCombatVersusOtherReligionTheirLands();
+						iPriorityBonus += pEntry->GetCombatBonusTheirLands();
+					}
+					if (pEntry->GetCombatBonusVersusOtherReligionTheirLands() > 0)
+					{
+						iPriorityBonus += pEntry->GetCombatBonusVersusOtherReligionTheirLands();
 					}
 					if (pEntry->GetFaithFromKills() > 0)
 					{
@@ -1331,7 +1374,7 @@ int CvGrandStrategyAI::GetUnitedNationsPriority()
 		}
 		else if (iPotentialVotesDelta < 0)
 		{
-			iPriority += MIN(-100, iPotentialVotesDelta * -50);
+			iPriority += MIN(-100, iPotentialVotesDelta * 50);
 		}
 	}
 
@@ -1776,7 +1819,7 @@ void CvGrandStrategyAI::DoGuessOtherPlayersActiveGrandStrategy()
 					vGrandStrategyPrioritiesForLogging.push_back(iPriority);
 				}
 
-				if(vGrandStrategyPriorities.size() > 0)
+				if(!vGrandStrategyPriorities.empty())
 				{
 					// Add "No Grand Strategy" in case we just don't have enough info to go on
 					iPriority = /*40*/ GD_INT_GET(AI_GRAND_STRATEGY_GUESS_NO_CLUE_WEIGHT);
@@ -1964,9 +2007,9 @@ int CvGrandStrategyAI::GetGuessOtherPlayerConquestPriority(PlayerTypes ePlayer, 
 	{
 		iConquestPriority *= GET_PLAYER(ePlayer).GetNumCapitalCities() * 20;
 	}
-	if(GET_PLAYER(ePlayer).GetDiplomacyAI()->GetWarmongerThreat(ePlayer) >= THREAT_MAJOR)
+	if(iConquestPriority > 0 && GetPlayer()->GetDiplomacyAI()->GetWarmongerThreat(ePlayer) >= THREAT_MAJOR)
 	{
-		iConquestPriority *= GET_PLAYER(ePlayer).GetDiplomacyAI()->GetWarmongerThreat(ePlayer) * 5;
+		iConquestPriority *= GetPlayer()->GetDiplomacyAI()->GetWarmongerThreat(ePlayer) * 5;
 	}
 	PolicyBranchTypes eCurrentBranchType = GET_PLAYER(ePlayer).GetPlayerPolicies()->GetLateGamePolicyTree();
 
@@ -1985,7 +2028,7 @@ int CvGrandStrategyAI::GetGuessOtherPlayerCulturePriority(PlayerTypes ePlayer, i
 	VictoryTypes eVictory = (VictoryTypes) GC.getInfoTypeForString("VICTORY_CULTURAL", true);
 
 	// If Culture Victory isn't even available then don't bother with anything
-	if (eVictory == NO_VICTORY)
+	if (eVictory == NO_VICTORY || !GC.getGame().isVictoryValid(eVictory))
 		return 0;
 
 	int iCulturePriority = 0;
@@ -2003,7 +2046,10 @@ int CvGrandStrategyAI::GetGuessOtherPlayerCulturePriority(PlayerTypes ePlayer, i
 		{
 			iCulturePriority += -GD_INT_GET(AI_GS_CULTURE_RATIO_MULTIPLIER);
 		}
-		iCulturePriority += iRatio;
+		else
+		{
+			iCulturePriority += iRatio;
+		}
 	}
 
 	// Compare their Tourism to the world average; Possible range is 75 to -75
@@ -2018,7 +2064,10 @@ int CvGrandStrategyAI::GetGuessOtherPlayerCulturePriority(PlayerTypes ePlayer, i
 		{
 			iCulturePriority += -GD_INT_GET(AI_GS_TOURISM_RATIO_MULTIPLIER);
 		}
-		iCulturePriority += iRatio;	
+		else
+		{
+			iCulturePriority += iRatio;
+		}
 	}
 
 	//Influential on a lot of civs?
@@ -2045,7 +2094,7 @@ int CvGrandStrategyAI::GetGuessOtherPlayerUnitedNationsPriority(PlayerTypes ePla
 	VictoryTypes eVictory = (VictoryTypes) GC.getInfoTypeForString("VICTORY_DIPLOMATIC", true);
 
 	// If UN Victory isn't even available then don't bother with anything
-	if (eVictory == NO_VICTORY)
+	if (eVictory == NO_VICTORY || !GC.getGame().isVictoryValid(eVictory))
 		return 0;
 
 	int iTheirCityStateAllies = 0;
@@ -2099,7 +2148,7 @@ int CvGrandStrategyAI::GetGuessOtherPlayerSpaceshipPriority(PlayerTypes ePlayer,
 	VictoryTypes eVictory = (VictoryTypes) GC.getInfoTypeForString("VICTORY_SPACE_RACE", true);
 
 	// If SS Victory isn't even available then don't bother with anything
-	if (eVictory == NO_VICTORY)
+	if (eVictory == NO_VICTORY || !GC.getGame().isVictoryValid(eVictory))
 		return 0;
 
 	TeamTypes eTeam = GET_PLAYER(ePlayer).getTeam();
@@ -2232,15 +2281,8 @@ void CvGrandStrategyAI::LogGuessOtherPlayerGrandStrategy(const vector<int>& vGra
 			CvAIGrandStrategyXMLEntry* pEntry = GC.getAIGrandStrategyInfo(eGrandStrategy);
 			const char* szGrandStrategyType = (pEntry != NULL)? pEntry->GetType() : "Unknown Strategy";
 
-			// GrandStrategy Info
-			if(GetActiveGrandStrategy() == eGrandStrategy)
-			{
-				strTemp.Format("*** %s, %d", szGrandStrategyType, iPriority);
-			}
-			else
-			{
-				strTemp.Format("%s, %d", szGrandStrategyType, iPriority);
-			}
+			
+			strTemp.Format("%s, %d", szGrandStrategyType, iPriority);
 			otherPlayerName = GET_PLAYER(ePlayer).getCivilizationShortDescription();
 			strOutBuf = strBaseString + otherPlayerName + ", " + strTemp;
 

@@ -14,6 +14,7 @@
 #define UPGRADE_IN_TERRITORY_PRIORITY_BOOST 2000
 
 struct BuilderDirective;
+struct CvExplorationPlotSet;
 
 enum AIHomelandTargetType
 {
@@ -208,6 +209,18 @@ private:
 	static int iIDCounter;
 };
 
+// Stores one worker's reachable plots and the movement state used to build them.
+struct WorkerReachabilityEntry
+{
+	int startPlotIndex;
+	int movesLeft;
+	bool embarked;
+	ReachablePlots plots;
+};
+
+// Maps one invocation's worker IDs to their computed reachability entries.
+typedef std::map<int, WorkerReachabilityEntry> WorkerReachabilityCache;
+
 //++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++
 //  CLASS:      CvHomelandAI
 //!  \brief		A player's AI to control units that are in reserve protecting their lands
@@ -236,6 +249,7 @@ public:
 	void FindAutomatedUnits();
 	void Update(bool bUpdateImprovements);
 	void Invalidate();
+	void RefreshWorkerAssignments();
 	bool NeedsUpdate();
 
 	// Public exploration routines
@@ -313,9 +327,11 @@ private:
 	// Routines to execute homeland moves
 	void ExecuteFirstTurnSettlerMoves();
 	bool ExecuteExplorerMoves(CvUnit* pUnit);
+	// Scores targets against the exploration snapshot for this selection attempt.
+	CvPlot* GetBestExploreTarget(const CvUnit* pUnit, int iMaxTurns, const CvExplorationPlotSet& vExplorePlots, bool bIgnoreDanger = false) const;
 	bool ExecuteOpportunisticSettlementMoves(CvUnit* pUnit);
 
-	void ExecuteWorkerMoves();
+	void ExecuteWorkerMoves(bool bAssignOnly = false);
 	void ExecuteMovesToSafestPlot(CvUnit* pUnit);
 	bool ExecuteMoveUnitAwayFromBorder(CvUnit* pUnit);
 	bool ExecuteMoveToTarget(CvUnit* pUnit, CvPlot* pTarget, int iFlags, bool bEndTurn = false);
@@ -344,17 +360,21 @@ private:
 	bool MoveToTargetButDontEndTurn(CvUnit* pUnit, CvPlot* pTargetPlot, int iFlags);
 
 	CvPlot* FindArchaeologistTarget(CvUnit *pUnit);
+
+	// Returns the worker's reachable plots, rebuilding them when the worker's movement state changed.
+	const ReachablePlots& GetWorkerReachablePlots(CvUnit* pUnit, WorkerReachabilityCache& cache) const;
+
 	vector<OptionWithScore<pair<CvUnit*, BuilderDirective>>> GetWeightedDirectives(
-		const vector<BuilderDirective> aDirectives, 
-		const set<BuilderDirective> ignoredDirectives, 
-		const list<int> allWorkers, 
-		const set<int> ignoredWorkers, 
-		const std::map<CvUnit*, ReachablePlots>& allWorkersReachablePlots,
+		const vector<BuilderDirective>& aDirectives, 
+		const set<BuilderDirective>& ignoredDirectives, 
+		const list<int>& allWorkers, 
+		const set<int>& ignoredWorkers, 
+		WorkerReachabilityCache& workerReachCache,
 		bool bConsiderRegions) const;
 	int GetBuilderNumTurnsAway(
 		CvUnit* pUnit, 
 		BuilderDirective eDirective, 
-		const std::map<CvUnit*, ReachablePlots>& allWorkersReachablePlots) const;
+		WorkerReachabilityCache& workerReachCache) const;
 
 	void UnitProcessed(int iID);
 	bool ExecuteCultureBlast(CvUnit* pUnit);

@@ -14,99 +14,68 @@
 //+++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++
 #include "CvGameCoreDLLPCH.h"
 #include "../CvGameCoreDLLPCH.h"
-#include "../CustomMods.h"
-#include "CvLuaSupport.h"
-#include "CvLuaGameInfo.h"
-#include <LuaExposures.h>
+#include "!VpScriptingSupport.h"
 
-// Namespace aliases to reduce typing.
-namespace Lua = FLua::Details;
-using FLua::Table;
+namespace CvLuaGameInfo {
+	
+	static void pRegisterActions(ScriptingApiCollection* coll)
+	{	
+		std::vector<CvActionInfo*>& infos = GC.getActionInfo();
+		ScriptingApiCollection::Array& actions = coll->addGamecoreArray("GameInfoActions",infos.size());
+		
+		for(size_t row = 0; row<infos.size(); ++row)
+		{
+			CvActionInfo* pEntry = infos[row];
 
-//------------------------------------------------------------------------------
-void CvLuaGameInfo::Register(lua_State* L)
-{
-	//Register other game info structures.
-	Lua::CCallWithErrorHandling(L, pRegisterActions);
-	Lua::CCallWithErrorHandling(L, pRegisterTypesInfo);
-}
+			actions.setVal( row, "MissionData", pEntry->getMissionData() );
+			actions.setVal( row, "CommandData", pEntry->getCommandData() );
 
-//------------------------------------------------------------------------------
-int CvLuaGameInfo::pRegisterActions(lua_State* L)
-{
-	lua_newtable(L);
-	lua_pushvalue(L, -1);
-	lua_setglobal(L, "GameInfoActions");
+			actions.setVal( row, "AutomateType", pEntry->getAutomateType() );
+			actions.setVal( row, "InterfaceModeType", pEntry->getInterfaceModeType() );
+			actions.setVal( row, "MissionType", pEntry->getMissionType() );
+			actions.setVal( row, "CommandType", pEntry->getCommandType() );
+			actions.setVal( row, "ControlType", pEntry->getControlType() );
+			actions.setVal( row, "OriginalIndex", pEntry->getOriginalIndex() );
 
-	const int t = lua_gettop(L);
-	int idx = 0;
+			actions.setVal( row, "ConfirmCommand", pEntry->isConfirmCommand() );
+			actions.setVal( row, "Visible", pEntry->isVisible() );
+			actions.setVal( row, "SubType", (int)pEntry->getSubType() );
 
-	typedef std::vector<CvActionInfo*> ActionInfos;
-	ActionInfos& infos = GC.getActionInfo();
-	for(ActionInfos::const_iterator it = infos.begin();
-	        it != infos.end(); ++it)
-	{
-		CvActionInfo* pEntry = (*it);
-		lua_createtable(L, 0, 0);
+			actions.setVal( row, "Type", pEntry->GetType() );
+			actions.setVal( row, "TextKey", pEntry->GetTextKey() );
 
-		Table kEntry(L, -1);
+			actions.setVal( row, "ActionInfoIndex", pEntry->getActionInfoIndex() );
+			actions.setVal( row, "HotKeyVal", pEntry->getHotKeyVal() );
+			actions.setVal( row, "HotKeyPriority", pEntry->getHotKeyPriority() );
+			actions.setVal( row, "HotKeyValAlt", pEntry->getHotKeyValAlt() );
+			actions.setVal( row, "HotKeyPriorityAlt", pEntry->getHotKeyPriorityAlt() );
+			actions.setVal( row, "OrderPriority", pEntry->getOrderPriority() );
 
-		kEntry["MissionData"]		= pEntry->getMissionData();
-		kEntry["CommandData"]		= pEntry->getCommandData();
+			actions.setVal( row, "AltDown", pEntry->isAltDown() );
+			actions.setVal( row, "ShiftDown", pEntry->isShiftDown() );
+			actions.setVal( row, "CtrlDown", pEntry->isCtrlDown() );
+			actions.setVal( row, "AltDownAlt", pEntry->isAltDownAlt() );
+			actions.setVal( row, "ShiftDownAlt", pEntry->isShiftDownAlt() );
+			actions.setVal( row, "CtrlDownAlt", pEntry->isCtrlDownAlt() );
 
-		kEntry["AutomateType"]		= pEntry->getAutomateType();
-		kEntry["InterfaceModeType"]	= pEntry->getInterfaceModeType();
-		kEntry["MissionType"]		= pEntry->getMissionType();
-		kEntry["CommandType"]		= pEntry->getCommandType();
-		kEntry["ControlType"]		= pEntry->getControlType();
-		kEntry["OriginalIndex"]		= pEntry->getOriginalIndex();
-
-		kEntry["ConfirmCommand"]	= pEntry->isConfirmCommand();
-		kEntry["Visible"]			= pEntry->isVisible();
-		kEntry["SubType"]			= (int)pEntry->getSubType();
-
-		kEntry["Type"]				= pEntry->GetType();
-		kEntry["TextKey"]			= pEntry->GetTextKey();
-
-		kEntry["ActionInfoIndex"]	= pEntry->getActionInfoIndex();
-		kEntry["HotKeyVal"]			= pEntry->getHotKeyVal();
-		kEntry["HotKeyPriority"]	= pEntry->getHotKeyPriority();
-		kEntry["HotKeyValAlt"]		= pEntry->getHotKeyValAlt();
-		kEntry["HotKeyPriorityAlt"]	= pEntry->getHotKeyPriorityAlt();
-		kEntry["OrderPriority"]		= pEntry->getOrderPriority();
-
-		kEntry["AltDown"]			= pEntry->isAltDown();
-		kEntry["ShiftDown"]			= pEntry->isShiftDown();
-		kEntry["CtrlDown"]			= pEntry->isCtrlDown();
-		kEntry["AltDownAlt"]		= pEntry->isAltDownAlt();
-		kEntry["ShiftDownAlt"]		= pEntry->isShiftDownAlt();
-		kEntry["CtrlDownAlt"]		= pEntry->isCtrlDownAlt();
-
-		kEntry["HotKey"]			= pEntry->getHotKeyString();
-		kEntry["Help"]				= pEntry->GetHelp();
-		kEntry["DisabledHelp"]		= pEntry->GetDisabledHelp();
-
-		lua_rawseti(L, t, idx);
-
-		++idx;
+			actions.setVal( row, "HotKey", pEntry->getHotKeyString() );
+			actions.setVal( row, "Help", pEntry->GetHelp() );
+			actions.setVal( row, "DisabledHelp", pEntry->GetDisabledHelp() );
+		}
 	}
-
-	return 0;
-}
-//------------------------------------------------------------------------------
-int CvLuaGameInfo::pRegisterTypesInfo(lua_State* L)
-{
-	lua_newtable(L);
-	lua_pushvalue(L, -1);
-	lua_setglobal(L, "GameInfoTypes");
-
-	const CvGlobals::InfosMap& kInfosMap = GC.GetInfoTypes();
-	for(CvGlobals::InfosMap::const_iterator it = kInfosMap.begin();
-	        it != kInfosMap.end(); ++ it)
+	
+	static void pRegisterTypesInfo(ScriptingApiCollection* coll)
 	{
-		lua_pushinteger(L, (*it).second);
-		lua_setfield(L, -2, (*it).first.c_str());
-	}
+		ScriptingApiCollection::Object& map = coll->addGamecoreUtility("GameInfoTypes");
 
-	return 0;
+		const CvGlobals::InfosMap& kInfosMap = GC.GetInfoTypes();
+		for(CvGlobals::InfosMap::const_iterator it = kInfosMap.begin(); it != kInfosMap.end(); ++it)
+		{
+			map.namedValue(it->first.c_str(),(int)(it->second));
+		}
+	}
+	
+	REGISTER_SCRIPTING_LIBRARY(GameInfoTypes,pRegisterTypesInfo);
+	REGISTER_SCRIPTING_LIBRARY(GameInfoActions,pRegisterActions);
 }
+

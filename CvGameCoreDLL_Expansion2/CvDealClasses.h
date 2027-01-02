@@ -12,6 +12,7 @@
 
 #include "CvDiplomacyAIEnums.h"
 #include "CvWeightedVector.h"
+#include "Lua/!CvScriptingUID.h"
 
 enum CLOSED_ENUM TradeableItems
 {
@@ -84,9 +85,10 @@ typedef vector<CvTradedItem> TradedItemList;
 //!  - These methods to create CvTradedItems have customized parameters so the external caller
 //!    doesn't need to know how the data is stored internally
 //++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++
-class CvDeal
+class CvDeal : public UIDSystem::UIDObject<CvDeal>
 {
 public:
+	static const char* getTypeName() { return "Deal"; }
 	enum CLOSED_ENUM DealRenewStatus
 	{
 	    DEAL_RENEWABLE,
@@ -205,7 +207,7 @@ public:
 	CvString GetReasonsItemUntradeable(PlayerTypes ePlayer, PlayerTypes eToPlayer, TradeableItems eItem, int iData1, int iData2, int iData3, bool bFlag1);
 
 	bool ContainsItemType(TradeableItems eItemType, PlayerTypes eFrom = NO_PLAYER, ResourceTypes eResource = NO_RESOURCE);
-	bool ContainsItemTypes(vector<TradeableItems> vItemTypes, PlayerTypes eFrom = NO_PLAYER);
+	bool ContainsItemTypes(const vector<TradeableItems>& vItemTypes, PlayerTypes eFrom = NO_PLAYER);
 
 	int GetNumResourceInDeal(PlayerTypes ePlayer, ResourceTypes eResource);
 	int GetNumCitiesInDeal(PlayerTypes ePlayer);
@@ -354,6 +356,10 @@ public:
 	DealList m_ProposedDeals;
 	DealList m_CurrentDeals;
 	DealList m_HistoricalDeals;
+
+	// Monotonic counter for unique deal IDs in m_CurrentDeals/m_HistoricalDeals.
+	// Avoids O(n) scan of all deals on every activation. Recomputed on load.
+	int m_iNextDealID;
 
 protected:
 	int m_aaiRenewDeal[MAX_MAJOR_CIVS][MAX_MAJOR_CIVS];

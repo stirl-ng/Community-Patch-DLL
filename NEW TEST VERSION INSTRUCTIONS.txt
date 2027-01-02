@@ -54,6 +54,7 @@ Community Patch Only
 Vox Populi Without EUI
 - Build or copy (1) Community Patch. Delete the LUA folder inside it.
 - Build or copy (2) Vox Populi.
+- Build or copy (5) Modpack Maker for VP (optional).
 - Copy the VPUI folder in the Vox Populi Installer Files folder and paste it into your Steam DLC folder.
 - Copy the VPUI Text/VPUI_tips_en_us.xml file to your Text folder (Documents/My Games/Sid Meier's Civilization 5/Text).
 
@@ -62,6 +63,7 @@ Vox Populi With EUI
 - Build or copy (2) Vox Populi. Delete the LUA folder inside it.
 - Build or copy (3a) EUI Compatibility Files.
 - Build or copy (4a) Squads for VP (optional).
+- Build or copy (5) Modpack Maker for VP (optional).
 - Copy the VPUI folder in the Vox Populi Installer Files folder and paste it into your Steam DLC folder.
 - Copy the UI_bc1 folder in the Vox Populi Installer Files folder and paste it into your Steam DLC folder.
 - Copy the VPUI Text/VPUI_tips_en_us.xml file to your Text folder (Documents/My Games/Sid Meier's Civilization 5/Text).
@@ -77,7 +79,7 @@ Delete your cache folder, if it is present (typical location on Windows is Docum
 
 
 [STEP 6]
-Make sure you have enabled logging. See here for instructions: https://github.com/LoneGazebo/Community-Patch-DLL#to-enable-logging-for-bug-reports
+Make sure you have enabled logging. See here for instructions: https://github.com/VoxPopuliTeam/Vox-Populi/blob/master/DEVELOPMENT.md#to-enable-logging-for-bug-reports
 
 
 [STEP 7]
@@ -87,4 +89,4 @@ If you modified the database, it is always a good idea to check database.log to 
 
 If you modified Lua files, Lua.log will generate runtime errors which indicate the line number if there are any bugged function calls.
 
-If you modified the DLL, some tips can be found here: https://github.com/LoneGazebo/Community-Patch-DLL#to-debug-the-gamecoredll
+If you modified the DLL, some tips can be found here: https://github.com/VoxPopuliTeam/Vox-Populi/blob/master/DEVELOPMENT.md#to-debug-the-gamecoredll

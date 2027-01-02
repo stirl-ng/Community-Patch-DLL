@@ -188,6 +188,7 @@ typedef std::map<PlayerTypes, std::map<int, int>> UnitKillCount;
 class CvMap
 {
 public:
+	static const char* getTypeName() { return "Map"; }
 
 	CvMap();
 	virtual ~CvMap();
@@ -207,6 +208,10 @@ public:
 	void setRevealedPlots(TeamTypes eTeam, bool bNewValue, bool bTerrainOnly = false);
 	void setAllPlotTypes(PlotTypes ePlotType);
 
+	void RecomputeVisibilityHashes();
+	void SetVisibilityHashesDirty();
+	bool IsVisibilityHashesDirty() const;
+
 	void doTurn();
 
 	void updateFog();
@@ -220,6 +225,7 @@ public:
 	void updateAdjacency();
 
 	void verifyUnitValidPlot(PlayerTypes eForSpecificPlayer = NO_PLAYER);
+	void verifyUnitValidPlot(vector<TeamTypes>& vAffectedTeams);
 
 	CvPlot* syncRandPlot(int iFlags = 0, int iArea = -1, int iMinUnitDistance = -1, int iTimeout = 100);
 
@@ -230,7 +236,6 @@ public:
 	CvArea* findBiggestArea(bool bWater);
 	CvLandmass* findBiggestLandmass(bool bWater);
 
-	int getMapFractalFlags();
 	bool findWater(CvPlot* pPlot, int iRange, bool bFreshWater);
 
 	inline int isPlot(int iX, int iY) const
@@ -399,6 +404,10 @@ public:
 	void CalculateRivers();
 	void CreateRiverFrom(CvPlot* pPlot, DirectionTypes eDirection, CvRiver* pRiver);
 
+	// Terrain counts
+	int GetTerrainPlotCount(TerrainTypes eTerrain) const;
+	void ChangeTerrainPlotCount(TerrainTypes eTerrain, int iChange);
+
 	/// this is the default "continent stamper" a given lua map script can use it or not
 	void DefaultContinentStamper();
 
@@ -444,6 +453,7 @@ protected:
 	int m_iGridSize; // not serialized as it is always w*h
 	int m_iLandPlots;
 	int m_iOwnedPlots;
+	bool m_bVisibilityHashesDirty; // not serialized
 	int m_iTopLatitude;
 	int m_iBottomLatitude;
 	int m_iNumNaturalWonders;
@@ -464,7 +474,7 @@ protected:
 	vector<int> m_vVisibilityScratchpad;
 	vector<int> m_vKnownVisibilityScratchpad;
 
-	uint8* m_pYields;
+	uint16* m_pYields;
 	uint8* m_pPlayerCityRadiusCount;
 	uint8* m_pVisibilityCount;				//actual vis count
 	uint8* m_pVisibilityCountThisTurnMax;	//maximum vis count this turn
@@ -482,6 +492,8 @@ protected:
 	TContainer<CvLandmass> m_landmasses;
 	TContainer<CvContinent> m_continents;
 	TContainer<CvRiver> m_rivers;
+
+	vector<int> m_viTerrainPlotCounts;
 
 	//store non-zero values outside of CvPlot because it will be zero almost all the time
 	typedef map<int, vector<unsigned char>> PlotInvisibleVisibilityLookup;
@@ -508,5 +520,11 @@ protected:
 	// player -> plot index -> number of owned units killed
 	UnitKillCount killCount;
 };
+
+void UpdatePlotLayoutBatched(CvPlot& kPlot, bool bDebug);
+void UpdateDeferredLayout();
+bool IsMapLayoutHeld(bool bDebug);
+bool ContinueDeferredLayout();
+void GetDeferredLayoutProgress(int& iDone, int& iTotal);
 
 #endif

@@ -10,6 +10,8 @@
 #ifndef CIV5_AREA_H
 #define CIV5_AREA_H
 
+#include "Lua/!CvScriptingUID.h"
+
 class CvCity;
 class CvPlot;
 
@@ -33,13 +35,12 @@ struct CvAreaBoundaries
 //////////////////////////////////////////////////////////////////////////
 // an CvArea is a subdivision of a CvLandmass
 //////////////////////////////////////////////////////////////////////////
-class CvArea
+class CvArea : public UIDSystem::UIDObject<CvArea>
 {
-
 public:
-
 	CvArea();
 	virtual ~CvArea();
+	static const char* getTypeName() { return "Area"; }
 
 	void init(int iID, bool bWater);
 	void uninit();

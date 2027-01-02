@@ -80,16 +80,7 @@ VALUES
 INSERT INTO Improvement_Yields
 	(ImprovementType, YieldType, Yield)
 VALUES
-	('IMPROVEMENT_FORT', 'YIELD_CULTURE_LOCAL', 1);
-
-INSERT INTO Improvement_ResourceExtractionIncrease
-	(ImprovementType, ResourceType, Num)
-SELECT
-	'IMPROVEMENT_MANUFACTORY',
-	Type,
-	1
-FROM Resources
-WHERE ResourceUsage IN (1, 2);
+	('IMPROVEMENT_FORT', 'YIELD_CULTURE_LOCAL', 2);
 
 UPDATE Improvements
 SET
@@ -99,37 +90,115 @@ SET
 	DestroyedWhenPillaged = 0
 WHERE Type = 'IMPROVEMENT_FORT';
 
--- Citadel
+-- Other
+-- Oil Well and Offshore Platform
 INSERT INTO Improvement_Yields
 	(ImprovementType, YieldType, Yield)
 VALUES
+	('IMPROVEMENT_WELL', 'YIELD_GOLD', 7),
+	('IMPROVEMENT_OFFSHORE_PLATFORM', 'YIELD_GOLD', 4);
+
+-- Saltworks: only on Salt Lakes
+INSERT INTO Improvement_ValidFeatures
+	(ImprovementType, FeatureType)
+VALUES
+	('IMPROVEMENT_SALTWORKS', 'FEATURE_LAKE_SALT');
+
+INSERT INTO Improvement_Yields
+	(ImprovementType, YieldType, Yield)
+VALUES
+	('IMPROVEMENT_SALTWORKS', 'YIELD_FOOD', 2),
+	('IMPROVEMENT_SALTWORKS', 'YIELD_PRODUCTION', 1);
+
+-- Barb camp gives defense
+UPDATE Improvements
+SET DefenseModifier = 25
+WHERE Type = 'IMPROVEMENT_BARBARIAN_CAMP';
+
+-- Landmark
+INSERT INTO Improvement_Yields
+	(ImprovementType, YieldType, Yield)
+VALUES
+	('IMPROVEMENT_LANDMARK', 'YIELD_CULTURE', 3),
+	('IMPROVEMENT_LANDMARK', 'YIELD_GOLD', 3);
+
+UPDATE Improvements
+SET HappinessOnConstruction = 3
+WHERE Type = 'IMPROVEMENT_LANDMARK';
+
+INSERT INTO Improvement_YieldPerEra
+	(ImprovementType, YieldType, Yield)
+VALUES
+	-- ('IMPROVEMENT_LANDMARK', 'YIELD_CULTURE', 1),
+	('IMPROVEMENT_LANDMARK', 'YIELD_GOLD', 1);
+
+-- GPTIs
+-- Yields. Note: some already have yields set, and those are updated below
+INSERT INTO Improvement_Yields
+	(ImprovementType, YieldType, Yield)
+VALUES
+	('IMPROVEMENT_CUSTOMS_HOUSE', 'YIELD_FOOD', 2),
+	('IMPROVEMENT_CUSTOMS_HOUSE', 'YIELD_CULTURE', 1),
+	('IMPROVEMENT_HOLY_SITE', 'YIELD_CULTURE', 5),
+	('IMPROVEMENT_HOLY_SITE', 'YIELD_TOURISM', 3),
+	('IMPROVEMENT_EMBASSY', 'YIELD_GOLD', 2),
+	('IMPROVEMENT_EMBASSY', 'YIELD_CULTURE', 2),
+	('IMPROVEMENT_EMBASSY', 'YIELD_SCIENCE', 2),
 	('IMPROVEMENT_CITADEL', 'YIELD_PRODUCTION', 1),
 	('IMPROVEMENT_CITADEL', 'YIELD_SCIENCE', 1);
 
+-- Citadel
 UPDATE Improvements
-SET NoTwoAdjacent = 1
+SET
+	InEnemyTerritory = 0,  -- can no longer be built in foreign territory by default
+	NoTwoAdjacent = 1
 WHERE Type = 'IMPROVEMENT_CITADEL';
 
--- Other GPTIs
-
+-- Academy
 UPDATE Improvement_Yields
 SET Yield = 6
 WHERE ImprovementType = 'IMPROVEMENT_ACADEMY' AND YieldType = 'YIELD_SCIENCE';
 
 UPDATE Improvements SET Help = 'TXT_KEY_CIV5_IMPROVEMENTS_ACADEMY_HELP' WHERE Type = 'IMPROVEMENT_ACADEMY';
 
+-- Town
 UPDATE Improvement_Yields
 SET Yield = 6
 WHERE ImprovementType = 'IMPROVEMENT_CUSTOMS_HOUSE' AND YieldType = 'YIELD_GOLD';
 
+-- +Prod/Gold when built on trade route/city connection
+INSERT INTO Improvement_RouteYieldChanges
+	(ImprovementType, RouteType, YieldType, Yield)
+VALUES
+	('IMPROVEMENT_CUSTOMS_HOUSE', 'ROUTE_ROAD', 'YIELD_GOLD', 2),
+	('IMPROVEMENT_CUSTOMS_HOUSE', 'ROUTE_ROAD', 'YIELD_PRODUCTION', 2),
+	('IMPROVEMENT_CUSTOMS_HOUSE', 'ROUTE_RAILROAD', 'YIELD_GOLD', 4),
+	('IMPROVEMENT_CUSTOMS_HOUSE', 'ROUTE_RAILROAD', 'YIELD_PRODUCTION', 4);
+
 UPDATE Improvements SET Help = 'TXT_KEY_CIV5_IMPROVEMENTS_CUSTOMS_HOUSE_HELP' WHERE Type = 'IMPROVEMENT_CUSTOMS_HOUSE';
 
+-- Manufactory
 UPDATE Improvement_Yields
 SET Yield = 6
 WHERE ImprovementType = 'IMPROVEMENT_MANUFACTORY' AND YieldType = 'YIELD_PRODUCTION';
 
+INSERT INTO Improvement_ResourceExtractionIncrease
+	(ImprovementType, ResourceType, Num)
+SELECT
+	'IMPROVEMENT_MANUFACTORY', Type, 1
+FROM Resources
+WHERE ResourceUsage = 2; -- luxuries
+
+INSERT INTO Improvement_ResourceExtractionMod
+	(ImprovementType, ResourceType, Modifier)
+SELECT
+	'IMPROVEMENT_MANUFACTORY', Type, 50
+FROM Resources
+WHERE ResourceUsage = 1; -- strategics
+
 UPDATE Improvements SET Help = 'TXT_KEY_CIV5_IMPROVEMENTS_MANUFACTORY_HELP' WHERE Type = 'IMPROVEMENT_MANUFACTORY';
 
+-- Holy Site
 UPDATE Improvement_Yields
 SET Yield = 4
 WHERE ImprovementType = 'IMPROVEMENT_HOLY_SITE' AND YieldType = 'YIELD_FAITH';
@@ -141,28 +210,7 @@ INSERT INTO Improvement_YieldPerXAdjacentTerrain
 VALUES
 	('IMPROVEMENT_HOLY_SITE', 'TERRAIN_MOUNTAIN', 'YIELD_FAITH', 1, 1);
 
-INSERT INTO Improvement_Yields
-	(ImprovementType, YieldType, Yield)
-VALUES
-	('IMPROVEMENT_CUSTOMS_HOUSE', 'YIELD_FOOD', 2),
-	('IMPROVEMENT_CUSTOMS_HOUSE', 'YIELD_CULTURE', 1),
-	('IMPROVEMENT_HOLY_SITE', 'YIELD_CULTURE', 5),
-	('IMPROVEMENT_HOLY_SITE', 'YIELD_TOURISM', 3),
-	('IMPROVEMENT_EMBASSY', 'YIELD_GOLD', 2),
-	('IMPROVEMENT_EMBASSY', 'YIELD_CULTURE', 2),
-	('IMPROVEMENT_EMBASSY', 'YIELD_SCIENCE', 2);
-
--- +Prod/Gold when built on trade route/city connection
-INSERT INTO Improvement_RouteYieldChanges
-	(ImprovementType, RouteType, YieldType, Yield)
-VALUES
-	('IMPROVEMENT_CUSTOMS_HOUSE', 'ROUTE_ROAD', 'YIELD_GOLD', 2),
-	('IMPROVEMENT_CUSTOMS_HOUSE', 'ROUTE_ROAD', 'YIELD_PRODUCTION', 2),
-	('IMPROVEMENT_CUSTOMS_HOUSE', 'ROUTE_RAILROAD', 'YIELD_GOLD', 4),
-	('IMPROVEMENT_CUSTOMS_HOUSE', 'ROUTE_RAILROAD', 'YIELD_PRODUCTION', 4);
-
--- Embassy can be built anywhere
--- This is needed because it doesn't have a MakesValid criteria otherwise
+-- Embassy 
 INSERT INTO Improvement_ValidTerrains
 	(ImprovementType, TerrainType)
 VALUES
@@ -171,38 +219,9 @@ VALUES
 	('IMPROVEMENT_EMBASSY', 'TERRAIN_DESERT'),
 	('IMPROVEMENT_EMBASSY', 'TERRAIN_TUNDRA'),
 	('IMPROVEMENT_EMBASSY', 'TERRAIN_SNOW');
+-- This is needed because it doesn't have a MakesValid criteria otherwise
 
--- Landmark
-INSERT INTO Improvement_Yields
-	(ImprovementType, YieldType, Yield)
-VALUES
-	('IMPROVEMENT_LANDMARK', 'YIELD_CULTURE', 3),
-	('IMPROVEMENT_LANDMARK', 'YIELD_GOLD', 3);
-
--- Happiness on built
-UPDATE Improvements
-SET HappinessOnConstruction = 3
-WHERE Type = 'IMPROVEMENT_LANDMARK';
-
--- +1 Culture/Gold per era
-INSERT INTO Improvement_YieldPerEra
-	(ImprovementType, YieldType, Yield)
-VALUES
-	-- ('IMPROVEMENT_LANDMARK', 'YIELD_CULTURE', 1),
-	('IMPROVEMENT_LANDMARK', 'YIELD_GOLD', 1);
-
--- Oil Well and Offshore Platform
-INSERT INTO Improvement_Yields
-	(ImprovementType, YieldType, Yield)
-VALUES
-	('IMPROVEMENT_WELL', 'YIELD_GOLD', 7),
-	('IMPROVEMENT_OFFSHORE_PLATFORM', 'YIELD_GOLD', 4);
-
--- Barb camp gives defense
-UPDATE Improvements
-SET DefenseModifier = 25
-WHERE Type = 'IMPROVEMENT_BARBARIAN_CAMP';
-
+-- Tech increases
 INSERT INTO Improvement_TechYieldChanges
 	(ImprovementType, TechType, YieldType, Yield)
 VALUES
@@ -226,12 +245,15 @@ VALUES
 	('IMPROVEMENT_PASTURE', 'TECH_CIVIL_SERVICE', 'YIELD_FOOD', 2),
 	('IMPROVEMENT_PASTURE', 'TECH_FERTILIZER', 'YIELD_GOLD', 2),
 	('IMPROVEMENT_PASTURE', 'TECH_ROBOTICS', 'YIELD_FOOD', 3),
-	('IMPROVEMENT_PLANTATION', 'TECH_CHEMISTRY', 'YIELD_GOLD', 1),
-	('IMPROVEMENT_PLANTATION', 'TECH_PLASTIC', 'YIELD_GOLD', 1),
-	('IMPROVEMENT_PLANTATION', 'TECH_ECONOMICS', 'YIELD_GOLD', 1),
+	('IMPROVEMENT_PLANTATION', 'TECH_PHILOSOPHY', 'YIELD_GOLD', 1),
+	('IMPROVEMENT_PLANTATION', 'TECH_CHEMISTRY', 'YIELD_SCIENCE', 1),
+	('IMPROVEMENT_PLANTATION', 'TECH_ECONOMICS', 'YIELD_GOLD', 2),
+	('IMPROVEMENT_PLANTATION', 'TECH_PLASTIC', 'YIELD_GOLD', 2),
 	('IMPROVEMENT_FISHING_BOATS', 'TECH_COMPASS', 'YIELD_FOOD', 1),
 	('IMPROVEMENT_FISHING_BOATS', 'TECH_NAVIGATION', 'YIELD_FOOD', 1),
 	('IMPROVEMENT_FISHING_BOATS', 'TECH_REFRIGERATION', 'YIELD_FOOD', 2),
+	('IMPROVEMENT_SALTWORKS', 'TECH_CHEMISTRY', 'YIELD_PRODUCTION', 1),
+	('IMPROVEMENT_SALTWORKS', 'TECH_REFRIGERATION', 'YIELD_FOOD', 2),
 	('IMPROVEMENT_LUMBERMILL', 'TECH_METALLURGY', 'YIELD_GOLD', 1),
 	('IMPROVEMENT_LUMBERMILL', 'TECH_METALLURGY', 'YIELD_PRODUCTION', 1),
 	('IMPROVEMENT_LUMBERMILL', 'TECH_COMBUSTION', 'YIELD_GOLD', 1),

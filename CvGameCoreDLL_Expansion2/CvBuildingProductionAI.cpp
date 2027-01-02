@@ -308,17 +308,20 @@ int CvBuildingProductionAI::CheckBuildingBuildSanity(BuildingTypes eBuilding, in
 				PlayerTypes eMinor = (PlayerTypes)iMinorLoop;
 				CvPlayer* pMinor = &GET_PLAYER(eMinor);
 				CvMinorCivAI* pMinorCivAI = pMinor->GetMinorCivAI();
-				if (pMinorCivAI && pMinorCivAI->IsActiveQuestForPlayer(m_pCity->getOwner(), MINOR_CIV_QUEST_BUILD_X_BUILDINGS))
+				if (pMinorCivAI)
 				{
-					if ((BuildingTypes)pMinorCivAI->GetQuestData1(m_pCity->getOwner(), MINOR_CIV_QUEST_BUILD_X_BUILDINGS) == eBuilding)
+					if (pMinorCivAI->IsActiveQuestForPlayer(m_pCity->getOwner(), MINOR_CIV_QUEST_BUILD_X_BUILDINGS)
+						&& (BuildingTypes)pMinorCivAI->GetQuestData1(m_pCity->getOwner(), MINOR_CIV_QUEST_BUILD_X_BUILDINGS) == eBuilding)
 					{
 						iBonus += 10;
 					}
-					if ((BuildingTypes)pMinorCivAI->GetQuestData1(m_pCity->getOwner(), MINOR_CIV_QUEST_CONSTRUCT_NATIONAL_WONDER) == eBuilding)
+					if (pMinorCivAI->IsActiveQuestForPlayer(m_pCity->getOwner(), MINOR_CIV_QUEST_CONSTRUCT_NATIONAL_WONDER)
+						&& (BuildingTypes)pMinorCivAI->GetQuestData1(m_pCity->getOwner(), MINOR_CIV_QUEST_CONSTRUCT_NATIONAL_WONDER) == eBuilding)
 					{
 						iBonus += 10;
 					}
-					if ((BuildingTypes)pMinorCivAI->GetQuestData1(m_pCity->getOwner(), MINOR_CIV_QUEST_CONSTRUCT_WONDER) == eBuilding)
+					if (pMinorCivAI->IsActiveQuestForPlayer(m_pCity->getOwner(), MINOR_CIV_QUEST_CONSTRUCT_WONDER)
+						&& (BuildingTypes)pMinorCivAI->GetQuestData1(m_pCity->getOwner(), MINOR_CIV_QUEST_CONSTRUCT_WONDER) == eBuilding)
 					{
 						iBonus += 10;
 					}
@@ -451,7 +454,7 @@ int CvBuildingProductionAI::CheckBuildingBuildSanity(BuildingTypes eBuilding, in
 	if (pkBuildingInfo->GetTradeRouteSeaDistanceModifier() > 0)
 	{
 		//can we even have sea trade here
-		if (m_pCity->plot()->isCoastalLand() && GC.getGame().GetGameTrade()->GetAllPotentialTradeRoutesFromCity(m_pCity, true).size() > 0)
+		if (m_pCity->plot()->isCoastalLand() && !GC.getGame().GetGameTrade()->GetAllPotentialTradeRoutesFromCity(m_pCity, true).empty())
 			iBonus += 10;
 		else
 			iBonus -= 100;
@@ -570,7 +573,7 @@ int CvBuildingProductionAI::CheckBuildingBuildSanity(BuildingTypes eBuilding, in
 				const std::vector<AccomplishmentBonusInfo>& vBonuses = it->second;
 				for (size_t i = 0; i < vBonuses.size(); i++)
 				{
-					iBonus += iHappinessValue + (iNum * vBonuses[i].iHappiness);
+					iBonus += iHappinessValue * (iNum * vBonuses[i].iHappiness);
 				}
 			}
 		}
@@ -876,7 +879,7 @@ int CvBuildingProductionAI::CheckBuildingBuildSanity(BuildingTypes eBuilding, in
 	}
 
 	const std::vector<CvPlot*>& vClaimedPlots = m_pCity->GetPlotsClaimedByBuilding(eBuilding);
-	if (vClaimedPlots.size() > 0)
+	if (!vClaimedPlots.empty())
 	{
 		vector<PlayerTypes> vMajorsStolenFrom;
 		for (std::vector<CvPlot*>::const_iterator it = vClaimedPlots.begin(); it != vClaimedPlots.end(); ++it)
@@ -886,7 +889,7 @@ int CvBuildingProductionAI::CheckBuildingBuildSanity(BuildingTypes eBuilding, in
 			{
 				iBonus += 20;
 			}
-			else if (GET_PLAYER(pClaimedPlot->getOwner()).isMajorCiv() && pClaimedPlot->getOwner() != kPlayer.GetID())
+			else if (GET_PLAYER(pClaimedPlot->getOwner()).isMajorCiv())
 			{
 				// City-States shouldn't steal plots from majors using buildings, that's annoying and will get them killed
 				if (kPlayer.isMinorCiv())
@@ -1127,7 +1130,7 @@ int CvBuildingProductionAI::CheckBuildingBuildSanity(BuildingTypes eBuilding, in
 	//////////////////////
 	///BASE BONUSES
 	/////////////////////
-	int iBaseValue = CityStrategyAIHelpers::GetBuildingBasicValue(m_pCity, eBuilding);
+	int iBaseValue = CityStrategyAIHelpers::GetBuildingBasicValue(m_pCity, eBuilding, plotStats, allExistingBuildings);
 
 	iBonus += iBaseValue;
 

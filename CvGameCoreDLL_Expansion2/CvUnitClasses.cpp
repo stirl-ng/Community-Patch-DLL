@@ -50,25 +50,14 @@ CvUnitEntry::CvUnitEntry(void) :
 	m_iRestingPointChange(0),
 	m_iProductionCostPerEra(0),
 	m_iNumFreeLux(0),
-	m_iBeliefUnlock(NO_BELIEF),
-	m_bCultureFromExperienceOnDisband(false),
 	m_bFreeUpgrade(false),
-	m_bUnitEraUpgrade(false),
-	m_bWarOnly(false),
-	m_bCopyYieldsFromExpendTile(false),
-	m_iTileXPOnExpend(0),
-	m_bWLTKD(false),
-	m_bGoldenAge(false),
-	m_bCultureBoost(false),
-	m_bExtraAttackHealthOnKill(false),
-	m_bHighSeaRaider(false),
 	m_bSpreadReligion(false),
-	m_bRemoveHeresy(false),
 	m_iReligionSpreads(0),
 	m_iReligiousStrength(0),
 	m_bFoundReligion(false),
 	m_bRequiresEnhancedReligion(false),
 	m_bProhibitsSpread(false),
+	m_bRemoveHeresy(false),
 	m_iBuilderStrength(0),
 	m_bCanBuyCityState(false),
 	m_bCanRepairFleet(false),
@@ -124,6 +113,30 @@ CvUnitEntry::CvUnitEntry(void) :
 	m_iGPExtra(0),
 	m_iGoodyModifier(0),
 	m_iSupplyCapBoost(0),
+	m_iResourceType(NO_RESOURCE),
+	m_iCostScalerNumBuilt(0),
+	m_bPuppetPurchaseOverride(false),
+	m_bMinorCivGift(false),
+	m_bNoMinorCivGift(false),
+	m_bIsMounted(false),
+	m_iCooldown(0),
+	m_iGlobalFaithCooldown(0),
+	m_iLocalFaithCooldown(0),
+	m_iFriendlyLandsPromotion(NO_PROMOTION),
+	m_iBeliefUnlock(NO_BELIEF),
+	m_iCultureFromExperienceOnDisband(0),
+	m_bIsConvertUnit(false),
+	m_bUnitEraUpgrade(false),
+	m_bWarOnly(false),
+	m_bCopyYieldsFromExpendTile(false),
+	m_iTileXPOnExpend(0),
+	m_iExtraSpies(0),
+	m_iExtraLuxuries(0),
+	m_bWLTKD(false),
+	m_bGoldenAge(false),
+	m_bCultureBoost(false),
+	m_bExtraAttackHealthOnKill(false),
+	m_bHighSeaRaider(false),
 	m_iCultureBombRadius(0),
 	m_iNumberOfCultureBombs(0),
 	m_iGoldenAgeTurns(0),
@@ -138,6 +151,19 @@ CvUnitEntry::CvUnitEntry(void) :
 	m_bRangeAttackOnlyInDomain(false),
 	m_bTrade(false),
 	m_iNumExoticGoods(0),
+	m_iXPFromExploration(0),
+#if defined(MOD_GLOBAL_STACKING_RULES)
+	m_iNumberStackingUnits(0),
+#endif
+	m_iUnitFlagIconOffset(0),
+	m_iUnitPortraitOffset(0),
+	m_bUnitArtInfoCulturalVariation(false),
+	m_bUnitArtInfoEraVariation(false),
+	m_piPrereqAndTechs(NULL),
+	m_piResourceQuantityRequirements(NULL),
+	m_piResourceQuantityExpended(NULL),
+	m_piProductionTraits(NULL),
+	m_piFlavorValue(NULL),
 	m_pbUpgradeUnitClass(NULL),
 	m_pbUnitAIType(NULL),
 	m_pbNotUnitAIType(NULL),
@@ -145,41 +171,17 @@ CvUnitEntry::CvUnitEntry(void) :
 	m_pbBuildingClassRequireds(NULL),
 	m_piScalingFromOwnedImprovements(NULL),
 	m_pbBuildingClassPurchaseRequireds(NULL),
-	m_iResourceType(NO_RESOURCE),
-	m_bPuppetPurchaseOverride(false),
-	m_bMinorCivGift(false),
-	m_bNoMinorCivGift(false),
-	m_bIsMounted(false),
-	m_iCooldown(0),
-	m_iGlobalFaithCooldown(0),
-	m_iLocalFaithCooldown(0),
-	m_iFriendlyLandsPromotion(NO_PROMOTION),
-	m_iCostScalerNumBuilt(0),
-	m_piPrereqAndTechs(NULL),
-	m_piResourceQuantityRequirements(NULL),
-	m_piResourceQuantityExpended(NULL),
-	m_piProductionTraits(NULL),
-	m_piFlavorValue(NULL),
+	m_piEraCombatStrength(NULL),
+	m_piResourceQuantityTotals(),
 	m_pbFreePromotions(NULL),
+
 	m_paszEarlyArtDefineTags(NULL),
+
 	m_paszLateArtDefineTags(NULL),
 	m_paszMiddleArtDefineTags(NULL),
 	m_paszUnitNames(NULL),
 	m_paeGreatWorks(NULL),
-	m_paeGreatPersonEra(NULL),
-	m_piEraCombatStrength(NULL),
-	m_ppiEraUnitCombatType(NULL),
-	m_ppiEraUnitPromotions(NULL),
-
-	m_piResourceQuantityTotals(),
-
-#if defined(MOD_GLOBAL_STACKING_RULES)
-	m_iNumberStackingUnits(0),
-#endif
-	m_bUnitArtInfoEraVariation(false),
-	m_bUnitArtInfoCulturalVariation(false),
-	m_iUnitFlagIconOffset(0),
-	m_iUnitPortraitOffset(0)
+	m_paeGreatPersonEra(NULL)
 {
 }
 
@@ -214,14 +216,6 @@ CvUnitEntry::~CvUnitEntry(void)
 
 	SAFE_DELETE_ARRAY(m_paeGreatPersonEra);
 	SAFE_DELETE_ARRAY(m_piEraCombatStrength);
-	if(m_ppiEraUnitCombatType != NULL)
-	{
-		CvDatabaseUtility::SafeDelete2DArray(m_ppiEraUnitCombatType);
-	}
-	if(m_ppiEraUnitPromotions != NULL)
-	{
-		CvDatabaseUtility::SafeDelete2DArray(m_ppiEraUnitPromotions);
-	}
 
 }
 
@@ -318,6 +312,7 @@ bool CvUnitEntry::CacheResults(Database::Results& kResults, CvDatabaseUtility& k
 	m_bRangeAttackOnlyInDomain = kResults.GetBool("RangeAttackOnlyInDomain");
 	m_bTrade = kResults.GetBool("Trade");
 	m_iNumExoticGoods = kResults.GetInt("NumExoticGoods");
+	m_iXPFromExploration = kResults.GetInt("XPFromExploration");
 
 	m_strUnitArtInfoTag = kResults.GetText("UnitArtInfo");
 	m_bUnitArtInfoCulturalVariation = kResults.GetBool("UnitArtInfoCulturalVariation");
@@ -374,11 +369,13 @@ bool CvUnitEntry::CacheResults(Database::Results& kResults, CvDatabaseUtility& k
 
 	szTextVal = kResults.GetText("BeliefRequired");
 	m_iBeliefUnlock = GC.getInfoTypeForString(szTextVal, true);
-	m_bCultureFromExperienceOnDisband = kResults.GetBool("CulExpOnDisbandUpgrade");
+	m_iCultureFromExperienceOnDisband = kResults.GetInt("CulExpOnDisbandUpgrade");
 	m_bUnitEraUpgrade = kResults.GetBool("UnitEraUpgrade");
 	m_bWarOnly = kResults.GetBool("WarOnly");
 	m_bCopyYieldsFromExpendTile = kResults.GetBool("CopyYieldsFromExpendTile");
 	m_iTileXPOnExpend = kResults.GetInt("TileXPOnExpend");
+	m_iExtraSpies = kResults.GetInt("ExtraSpies");
+	m_iExtraLuxuries = kResults.GetInt("ExtraLuxuries");
 	m_bWLTKD = kResults.GetBool("WLTKDFromBirth");
 	m_bGoldenAge = kResults.GetBool("GoldenAgeFromBirth");
 	m_bCultureBoost = kResults.GetBool("CultureBoost");
@@ -598,7 +595,7 @@ bool CvUnitEntry::CacheResults(Database::Results& kResults, CvDatabaseUtility& k
 			const int ErasID = pResults->GetInt(1);
 			const int Value = pResults->GetInt(2);
 
-			m_ppiEraUnitCombatType[UnitCombatInfosID][ErasID] = Value;
+			m_ppiEraUnitCombatType.Set(UnitCombatInfosID, ErasID, Value);
 		}
 
 		pResults->Reset();
@@ -625,7 +622,7 @@ bool CvUnitEntry::CacheResults(Database::Results& kResults, CvDatabaseUtility& k
 			const int ErasID = pResults->GetInt(1);
 			const int Value = pResults->GetInt(2);
 
-			m_ppiEraUnitPromotions[UnitPromotionsID][ErasID] = Value;
+			m_ppiEraUnitPromotions.Set(UnitPromotionsID, ErasID, Value);
 		}
 
 		pResults->Reset();
@@ -1205,7 +1202,7 @@ int CvUnitEntry::GetNumColonyFound() const
 }
 
 /// City Attack Only?
-bool CvUnitEntry::IsCityAttackSupport() const
+bool CvUnitEntry::IsCityAttackOnly() const
 {
 	return m_bIsCityAttackSupport;
 }
@@ -1305,6 +1302,12 @@ int CvUnitEntry::GetNumExoticGoods() const
 	return m_iNumExoticGoods;
 }
 
+// Gain this amount of XP if whole map is explored
+int CvUnitEntry::GetXPFromExploration() const
+{
+	return m_iXPFromExploration;
+}
+
 /// Return unit's current command
 int CvUnitEntry::GetCommandType() const
 {
@@ -1328,9 +1331,9 @@ int CvUnitEntry::StackCombat() const
 {
 	return m_iStackCombat;
 }
-bool CvUnitEntry::IsCultureFromExperienceDisbandUpgrade() const
+int CvUnitEntry::GetCultureFromExperienceDisbandUpgrade() const
 {
-	return m_bCultureFromExperienceOnDisband;
+	return m_iCultureFromExperienceOnDisband;
 }
 bool CvUnitEntry::IsUnitEraUpgrade() const
 {
@@ -1347,6 +1350,14 @@ bool CvUnitEntry::IsCopyYieldsFromExpendTile() const
 int CvUnitEntry::GetTileXPOnExpend() const
 {
     return m_iTileXPOnExpend;
+}
+int CvUnitEntry::GetExtraSpies() const
+{
+    return m_iExtraSpies;
+}
+int CvUnitEntry::GetExtraLuxuries() const
+{
+    return m_iExtraLuxuries;
 }
 bool CvUnitEntry::IsWLTKDFromBirth() const
 {
@@ -1536,7 +1547,7 @@ int CvUnitEntry::GetUnitNewEraCombatType(int i, int j) const
 	PRECONDITION(j > -1, "Index out of bounds");
 	return m_ppiEraUnitCombatType ? m_ppiEraUnitCombatType[i][j] : 0;
 }
-int* CvUnitEntry::GetUnitNewEraCombatTypeChangesArray(int i)
+const int* CvUnitEntry::GetUnitNewEraCombatTypeChangesArray(int i)
 {
 	return m_ppiEraUnitCombatType[i];
 }
@@ -1550,7 +1561,7 @@ int CvUnitEntry::GetUnitNewEraPromotions(int i, int j) const
 	return m_ppiEraUnitPromotions ? m_ppiEraUnitPromotions[i][j] : 0;
 }
 
-int* CvUnitEntry::GetUnitNewEraPromotionsChangesArray(int i)
+const int* CvUnitEntry::GetUnitNewEraPromotionsChangesArray(int i)
 {
 	return m_ppiEraUnitPromotions[i];
 }
@@ -1568,6 +1579,23 @@ int CvUnitEntry::GetResourceQuantityTotal(int i) const
 	}
 
 	return 0;
+}
+
+/// Resources with a positive quantity requirement or total, in ascending order (called from CvGlobals::GameDataPostCache)
+void CvUnitEntry::CacheResourceQuantityCheckIDs()
+{
+	m_viResourceQuantityCheckIDs.clear();
+	for (int iResource = 0; iResource < GC.getNumResourceInfos(); iResource++)
+	{
+		if (GetResourceQuantityRequirement(iResource) > 0 || GetResourceQuantityTotal(iResource) > 0)
+			m_viResourceQuantityCheckIDs.push_back(iResource);
+	}
+}
+
+/// The only resources CvPlayer::HasResourceForNewUnit needs to check for this unit
+const std::vector<int>& CvUnitEntry::GetResourceQuantityCheckIDs() const
+{
+	return m_viResourceQuantityCheckIDs;
 }
 
 /// Initial set of promotions for this unit
@@ -1627,7 +1655,7 @@ const char* CvUnitEntry::GetUnitNames(int i) const
 {
 	PRECONDITION(i < GetNumUnitNames(), "Index out of bounds");
 	PRECONDITION(i > -1, "Index out of bounds");
-	return (m_paszUnitNames) ? m_paszUnitNames[i] : NULL;
+	return (m_paszUnitNames) ? m_paszUnitNames[i].c_str() : NULL;
 }
 
 /// Unique great works created by individual units.

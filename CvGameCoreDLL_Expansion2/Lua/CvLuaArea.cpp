@@ -8,17 +8,13 @@
 
 #include "CvGameCoreDLLPCH.h"
 #include "../CvGameCoreDLLPCH.h"
-#include "../CustomMods.h"
-#include "CvLuaSupport.h"
 #include "CvLuaArea.h"
-#include "CvLuaCity.h"
+#include "../CustomMods.h"
 
 //Utility macro for registering methods
-#define Method(Name)			\
-	lua_pushcclosure(L, l##Name, 0);	\
-	lua_setfield(L, t, #Name);
+#define Method(Name) kType.registerFunction(#Name, &l##Name);
 
-void CvLuaArea::PushMethods(lua_State* L, int t)
+void CvLuaArea::Register(ScriptingApiCollection::Object& kType)
 {
 	Method(IsNone);
 
@@ -53,16 +49,6 @@ void CvLuaArea::PushMethods(lua_State* L, int t)
 	Method(GetNumImprovements);
 }
 //------------------------------------------------------------------------------
-void CvLuaArea::HandleMissingInstance(lua_State* L)
-{
-	DefaultHandleMissingInstance(L);
-}
-//------------------------------------------------------------------------------
-const char* CvLuaArea::GetTypeName()
-{
-	return "Area";
-}
-//------------------------------------------------------------------------------
 
 //------------------------------------------------------------------------------
 // Lua Methods
@@ -70,8 +56,8 @@ const char* CvLuaArea::GetTypeName()
 //bool isNone();
 int CvLuaArea::lIsNone(lua_State* L)
 {
-	const bool bExists = (GetInstance(L, false) != NULL);
-	lua_pushboolean(L, bExists);
+	const bool bDoesNotExist = (GetInstance(L, 1, false) == NULL);
+	lua_pushboolean(L, bDoesNotExist);
 
 	return 1;
 }
@@ -288,7 +274,7 @@ int CvLuaArea::lGetTargetCity(lua_State* L)
 	const PlayerTypes eIndex = (PlayerTypes)lua_tointeger(L, 2);
 
 	CvCity* pkCity = pkArea->getTargetCity(eIndex);
-	CvLuaCity::Push(L, pkCity);
+	luaEx_pushCity(L, pkCity);
 	return 1;
 }
 //------------------------------------------------------------------------------
@@ -335,3 +321,6 @@ int CvLuaArea::lGetNumImprovements(lua_State* L)
 	lua_pushinteger(L, iResult);
 	return 1;
 }
+
+LuaTypes_DefineInstanced( CvArea, CvLuaArea );
+REGISTER_SCRIPTING_LIBRARY(Area, CvLuaArea::RegisterType);

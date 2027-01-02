@@ -442,6 +442,7 @@ bool CvCityStrategyAI::SetSpecialization(CitySpecializationTypes eSpecialization
 
 		// Turn on new specialization
 		SpecializationFlavorChange(true, m_eSpecialization);
+		FlavorUpdate();
 
 		// May want to reconsider production
 		m_pCity->AI_setChooseProductionDirty(true);
@@ -681,6 +682,7 @@ bool HaveSettlerInBuildables(const CvWeightedVector<CvCityBuildable>& choices)
 				UnitTypes eUnitType = (UnitTypes)choices.GetElement(i).m_iIndex;
 				if (GC.getUnitInfo(eUnitType)->IsFound())
 					return true;
+				break;
 			}
 			case NOT_A_CITY_BUILDABLE:
 			case CITY_BUILDABLE_BUILDING:
@@ -732,7 +734,6 @@ void CvCityStrategyAI::ChooseProduction(BuildingTypes eIgnoreBldg, UnitTypes eIg
 		if(iTempWeight > 0)
 		{						
 			m_BuildablesPrecheck.push_back(buildable, iTempWeight);
-			kPlayer.GetMilitaryAI()->BumpNumberOfTimesOpsBuildSkippedOver();
 		}
 	}
 	// Next units for sneak attack armies
@@ -903,28 +904,42 @@ void CvCityStrategyAI::ChooseProduction(BuildingTypes eIgnoreBldg, UnitTypes eIg
 		case NOT_A_CITY_BUILDABLE:
 			UNREACHABLE(); // m_BuildablesPrecheck is never supposed to have these items.
 		case CITY_BUILDABLE_UNIT_FOR_OPERATION: //promised unit
-		case CITY_BUILDABLE_UNIT_FOR_ARMY: //useful unit
+		case CITY_BUILDABLE_UNIT_FOR_ARMY: //useful unit - FIXME: this should be a distinct category in a Unit Production AI rework, but keeping this un-distinction for now to avoid an untested significant reduction in unit building (see #13712)
+		{
+			UnitTypes eUnitType = (UnitTypes) selection.m_iIndex;
+			bool bCitySameAsMuster = false;
+			OperationSlot thisOperationSlot = kPlayer.PeekAtNextUnitToBuildForOperationSlot(m_pCity, bCitySameAsMuster);
+			if (thisOperationSlot.IsValid() && bCitySameAsMuster)
 			{
-				UnitTypes eUnitType = (UnitTypes) selection.m_iIndex;
-				bool bCitySameAsMuster = false;
-				OperationSlot thisOperationSlot = kPlayer.PeekAtNextUnitToBuildForOperationSlot(m_pCity, bCitySameAsMuster);
-				if (thisOperationSlot.IsValid() && bCitySameAsMuster)
+				int iNewWeight = GetUnitProductionAI()->CheckUnitBuildSanity(eUnitType, true, m_BuildablesPrecheck.GetWeight(iI), false, false);
+				if (iNewWeight > 0)
 				{
-					int iNewWeight = GetUnitProductionAI()->CheckUnitBuildSanity(eUnitType, true, m_BuildablesPrecheck.GetWeight(iI), false, false);
-					if (iNewWeight > 0)
-					{
-						//hack, bump up the weight for our very first escort!
-						if (GET_PLAYER(m_pCity->getOwner()).IsEarlyExpansionPhase())
-							iNewWeight *= 3;
-
-						selection.m_iValue = iNewWeight;
-						m_Buildables.push_back(selection, iNewWeight);
-					}
-					else
-						LogInvalidItem(selection, iNewWeight);
+					//hack, bump up the weight for our very first escort!
+					if (GET_PLAYER(m_pCity->getOwner()).IsEarlyExpansionPhase())
+						iNewWeight *= 3;
+					selection.m_iValue = iNewWeight;
+					m_Buildables.push_back(selection, iNewWeight);
 				}
-				break;
+				else
+					LogInvalidItem(selection, iNewWeight);
 			}
+			break;
+		}
+		/* FIXME (see just above) - this doesn't apply the same bonuses later, but this is how you'd write a FOR_ARMY unit, and it doesn't require the same muster city
+		case CITY_BUILDABLE_UNIT_FOR_ARMY: //useful unit
+		{
+			UnitTypes eUnitType = (UnitTypes) selection.m_iIndex;
+			int iNewWeight = GetUnitProductionAI()->CheckUnitBuildSanity(eUnitType, false, m_BuildablesPrecheck.GetWeight(iI), false, false);
+			if (iNewWeight > 0)
+			{
+				selection.m_iValue = iNewWeight;
+				m_Buildables.push_back(selection, iNewWeight);
+			}
+			else
+				LogInvalidItem(selection, iNewWeight);
+			break;
+		}
+		*/
 		case CITY_BUILDABLE_UNIT: //any unit
 			{
 				UnitTypes eUnitType = (UnitTypes) selection.m_iIndex;
@@ -990,7 +1005,8 @@ void CvCityStrategyAI::ChooseProduction(BuildingTypes eIgnoreBldg, UnitTypes eIg
 		m_Buildables = m_BuildablesPrecheck;
 
 	bool bPushedOrderForSettler = false;
-	if (m_Buildables.size() > 0)
+	bool bPushedOrderForOperation = false;
+	if (!m_Buildables.empty())
 	{
 		int iRushIfMoreThanXTurns = /*15*/ GD_INT_GET(AI_ATTEMPT_RUSH_OVER_X_TURNS_TO_BUILD);
 		iRushIfMoreThanXTurns *= GC.getGame().getGameSpeedInfo().getTrainPercent();
@@ -1111,6 +1127,7 @@ void CvCityStrategyAI::ChooseProduction(BuildingTypes eIgnoreBldg, UnitTypes eIg
 				if (selection.m_eBuildableType == CITY_BUILDABLE_UNIT_FOR_OPERATION)
 				{
 					kPlayer.GetMilitaryAI()->ResetNumberOfTimesOpsBuildSkippedOver();
+					bPushedOrderForOperation = true;
 				}
 				break;
 			}
@@ -1143,6 +1160,9 @@ void CvCityStrategyAI::ChooseProduction(BuildingTypes eIgnoreBldg, UnitTypes eIg
 		kPlayer.GetMilitaryAI()->ResetNumberOfTimesSettlerBuildSkippedOver();
 	else
 		kPlayer.GetMilitaryAI()->BumpNumberOfTimesSettlerBuildSkippedOver();
+
+	if (eUnitForOperation != NO_UNIT && !bPushedOrderForOperation)
+		kPlayer.GetMilitaryAI()->BumpNumberOfTimesOpsBuildSkippedOver();
 }
 
 /// Pick the next build for a city (unit, building)
@@ -1191,6 +1211,8 @@ CvCityBuildable CvCityStrategyAI::ChooseHurry(bool bUnitOnly, bool bFaithPurchas
 					{
 						buildable.m_iValue = iTempWeight;
 						m_BuildablesPrecheck.push_back(buildable, iTempWeight);
+						// FIXME: This increments the counter every time the unit is considered for PURCHASE, not just PRODUCTION (see #13712)
+						// This should be addressed during a comprehensive Unit Production AI rework, but for now leaving it as-is to avoid an untested significant reduction in unit building
 						kPlayer.GetMilitaryAI()->BumpNumberOfTimesOpsBuildSkippedOver();
 					}
 				}
@@ -3019,7 +3041,7 @@ bool CityStrategyAIHelpers::IsTestCityStrategy_ManyTechsStolen(CvCity* pCity)
 	CvCityEspionage* pCityEspionage = pCity->GetCityEspionage();
 	float fRatio = 0.0;
 	int iTurnsOfEspionage = GC.getGame().getGameTurn() - pEspionageAI->m_iTurnEspionageStarted;
-	if (pEspionageAI->m_iTurnEspionageStarted != 0)
+	if (pEspionageAI->m_iTurnEspionageStarted != 0 && iTurnsOfEspionage > 0)
 	{		
 		fRatio = pCityEspionage->m_aiNumTimesCityRobbed[ePlayer] / (float)(iTurnsOfEspionage);
 	}
@@ -3126,7 +3148,7 @@ bool CityStrategyAIHelpers::IsTestCityStrategy_GoodGPCity(CvCity* pCity)
 					int iMod = 0;
 
 					// City mod
-					iMod += pCity->getGreatPeopleRateModifier();
+					iMod += pCity->getTotalGreatPeopleRateModifier();
 
 					// Player mod
 					iMod += pCity->GetPlayer()->getGreatPeopleRateModifier();
@@ -3695,6 +3717,9 @@ int CityStrategyAIHelpers::GetBuildingYieldValue(CvCity *pCity, BuildingTypes eB
 		iFlatYield += (iCount * pkBuildingInfo->GetImprovementYieldChangeGlobal(eImprovement, eYield)) * kPlayer.getNumCities();
 	}
 
+	iFlatYield += plotStats.iCityConnectionCount * pkBuildingInfo->GetCityConnectionPlotYieldChange(eYield);
+	iFlatYield += kPlayer.GetCityConnections()->GetNumCityConnectionPlot() * pkBuildingInfo->GetCityConnectionPlotYieldChangeGlobal(eYield);
+
 	if ((pkBuildingInfo->GetTradeRouteRecipientBonus() > 0 || pkBuildingInfo->GetTradeRouteTargetBonus() > 0) && eYield == YIELD_GOLD)
 	{
 		iFlatYield += ((kPlayer.GetTrade()->GetTradeValuesAtCityTimes100(pCity, YIELD_GOLD) / 100) * (pkBuildingInfo->GetTradeRouteRecipientBonus() + pkBuildingInfo->GetTradeRouteTargetBonus()));
@@ -3722,11 +3747,6 @@ int CityStrategyAIHelpers::GetBuildingYieldValue(CvCity *pCity, BuildingTypes eB
 			if (pkSpecialistInfo)
 			{
 				iSpecialistYield = pkSpecialistInfo->getYieldChange(eYield);
-
-				if (eYield == YIELD_CULTURE)
-				{
-					iSpecialistYield += pkSpecialistInfo->getCulturePerTurn();
-				}
 
 				// Laborers don't get any non-specific specialist boosts
 				if (eSpecialist != GD_INT_GET(DEFAULT_SPECIALIST))
@@ -3887,7 +3907,7 @@ int CityStrategyAIHelpers::GetBuildingYieldValue(CvCity *pCity, BuildingTypes eB
 	}
 	if (pkBuildingInfo->GetYieldFromGPExpend(eYield) > 0)
 	{
-		iInstant += (pkBuildingInfo->GetYieldFromGPExpend(eYield) * max(10, ((pCity->getGreatPeopleRateModifier() + kPlayer.getGreatPeopleRateModifier()) / 10)));
+		iInstant += (pkBuildingInfo->GetYieldFromGPExpend(eYield) * max(10, ((100 + kPlayer.getGreatPeopleRateModifier() + pCity->getTotalGreatPeopleRateModifier()) / 10)));
 		iInstant += kPlayer.GetPlayerTraits()->GetWLTKDGPImprovementModifier() * 10;
 	}
 	if (pkBuildingInfo->GetYieldFromTech(eYield) > 0)
@@ -3949,7 +3969,7 @@ int CityStrategyAIHelpers::GetBuildingYieldValue(CvCity *pCity, BuildingTypes eB
 	}
 	if (pkBuildingInfo->GetYieldFromBorderGrowth(eYield) > 0)
 	{
-		iInstant += pkBuildingInfo->GetYieldFromBorderGrowth(eYield) + (pCity->getPlotCultureCostModifier() * -1) + (kPlayer.GetPlotCultureCostModifier() * -1) + pCity->GetBorderGrowthRateIncrease() + kPlayer.GetBorderGrowthRateIncreaseGlobal();
+		iInstant += pkBuildingInfo->GetYieldFromBorderGrowth(eYield) + (pCity->getPlotCultureCostModifier() * -1) + (kPlayer.GetPlotCultureCostModifier() * -1) + pCity->getYieldRateModifier(YIELD_CULTURE_LOCAL) + kPlayer.getYieldRateModifier(YIELD_CULTURE_LOCAL);
 	}
 	if (pkBuildingInfo->GetYieldFromPolicyUnlock(eYield) > 0)
 	{
@@ -4187,7 +4207,21 @@ int CityStrategyAIHelpers::GetBuildingYieldValue(CvCity *pCity, BuildingTypes eB
 	}
 	if (pkBuildingInfo->GetGlobalYieldModifier(eYield) > 0)
 	{
-		iModifier += pkBuildingInfo->GetGlobalYieldModifier(eYield);
+		iModifier += pkBuildingInfo->GetGlobalYieldModifier(eYield) * kPlayer.getNumCities();
+	}
+
+	// Yield Modifier from Distance to Capital
+	if (pkBuildingInfo->GetYieldModifierFromDistanceToCapitalBase(eYield) != 0)
+	{
+		CvCity* pCapital = kPlayer.getCapitalCity();
+		if (pCapital)
+		{
+			int iDistanceToCapital = plotDistance(pCity->getX(), pCity->getY(), pCapital->getX(), pCapital->getY());
+			if (pkBuildingInfo->GetYieldModifierFromDistanceToCapitalFalloff(eYield) > 0)
+				iModifier += min(pkBuildingInfo->GetYieldModifierFromDistanceToCapitalLimit(eYield), pkBuildingInfo->GetYieldModifierFromDistanceToCapitalBase(eYield) + iDistanceToCapital * pkBuildingInfo->GetYieldModifierFromDistanceToCapitalFalloff(eYield));
+			else
+				iModifier += max(pkBuildingInfo->GetYieldModifierFromDistanceToCapitalLimit(eYield), pkBuildingInfo->GetYieldModifierFromDistanceToCapitalBase(eYield) + iDistanceToCapital * pkBuildingInfo->GetYieldModifierFromDistanceToCapitalFalloff(eYield));
+		}
 	}
 
 	int iYieldPolicyModBonus = kPlayer.GetPlayerPolicies()->GetBuildingClassYieldModifier(pkBuildingInfo->GetBuildingClassType(), eYield);
@@ -4853,10 +4887,6 @@ int CityStrategyAIHelpers::GetBuildingPolicyValue(CvCity *pCity, BuildingTypes e
 		iValue += kPlayer.getWorkerSpeedModifier() + pkBuildingInfo->GetWorkerSpeedModifier();
 	}
 
-	if(pkBuildingInfo->GetBorderGrowthRateIncrease() > 0)
-	{
-		iValue += 2 * abs((kPlayer.GetBorderGrowthRateIncreaseGlobal() + pkBuildingInfo->GetBorderGrowthRateIncrease()));
-	}
 	if(pkBuildingInfo->GetPlotCultureCostModifier() < 0)
 	{
 		iValue += 2 * abs((kPlayer.GetPlotCultureCostModifier() + pkBuildingInfo->GetPlotCultureCostModifier()));
@@ -4958,7 +4988,7 @@ int CityStrategyAIHelpers::GetBuildingPolicyValue(CvCity *pCity, BuildingTypes e
 	}
 	if(pkBuildingInfo->GetFreeGreatPeople() > 0 || pkBuildingInfo->GetGreatPeopleRateChange() > 0 || pkBuildingInfo->GetGlobalGreatPeopleRateModifier() > 0 || pkBuildingInfo->GetGreatPeopleRateModifier() > 0)
 	{
-		iValue += kPlayer.getGreatPeopleRateModifier() + pCity->getGreatPeopleRateModifier() + (kPlayer.GetGreatPersonExpendGold() / 10) + pkBuildingInfo->GetGlobalGreatPeopleRateModifier() + pkBuildingInfo->GetGreatPeopleRateModifier();
+		iValue += pCity->getTotalGreatPeopleRateModifier() + kPlayer.getGreatPeopleRateModifier() + (kPlayer.GetGreatPersonExpendGold() / 10) + pkBuildingInfo->GetGlobalGreatPeopleRateModifier() + pkBuildingInfo->GetGreatPeopleRateModifier();
 
 		iValue += pkBuildingInfo->GetGreatPeopleRateChange() * 50;
 
@@ -5010,9 +5040,13 @@ int CityStrategyAIHelpers::GetBuildingPolicyValue(CvCity *pCity, BuildingTypes e
 						if(yield == NO_YIELD)
 							continue;
 						
-						if (pReligion->m_Beliefs.GetGreatPersonExpendedYield(eGP, yield, kPlayer.GetID(), pCity, true) > 0)
+						if (pReligion->m_Beliefs.GetGreatPersonExpendedYield(eGP, yield, true, kPlayer.GetID(), pCity, true) > 0)
 						{
-							iValue += (pReligion->m_Beliefs.GetGreatPersonExpendedYield(eGP, yield, kPlayer.GetID(), pCity, true) / 5);
+							iValue += (pReligion->m_Beliefs.GetGreatPersonExpendedYield(eGP, yield, true, kPlayer.GetID(), pCity, true) / 2);
+						}
+						if (pReligion->m_Beliefs.GetGreatPersonExpendedYield(eGP, yield, false, kPlayer.GetID(), pCity, true) > 0)
+						{
+							iValue += (pReligion->m_Beliefs.GetGreatPersonExpendedYield(eGP, yield, false, kPlayer.GetID(), pCity, true) / 5);
 						}
 					}
 				}
@@ -5054,26 +5088,38 @@ int CityStrategyAIHelpers::GetBuildingPolicyValue(CvCity *pCity, BuildingTypes e
 	}
 
 	/* Spy Buildings */
-	if(pkBuildingInfo->GetExtraSpies() > 0 || pkBuildingInfo->GetGlobalEspionageModifier() != 0 || pkBuildingInfo->GetGlobalSpySecurityModifier() != 0  || pkBuildingInfo->GetSpyRankChange() > 0 || pkBuildingInfo->GetInstantSpyRankChange() > 0)
+	if (pkBuildingInfo->GetExtraSpies() > 0 || 
+		pkBuildingInfo->GetGlobalEspionageModifier() != 0 || pkBuildingInfo->GetGlobalSpySecurityModifier() != 0  || 
+		pkBuildingInfo->GetSpyRankChange() > 0 || pkBuildingInfo->GetInstantSpyRankChange() > 0)
 	{
-		iValue += ((kPlayer.GetEspionage()->GetNumSpies() + kPlayer.GetPlayerTraits()->GetExtraSpies() * 10) + (pkBuildingInfo->GetGlobalEspionageModifier() * -20) + (pkBuildingInfo->GetGlobalSpySecurityModifier() * 30) + (pkBuildingInfo->GetSpyRankChange() + pkBuildingInfo->GetInstantSpyRankChange() * 100));
+		// build the modifier that synergises with spies
+		int iModifier = 100;
 
-		iValue += 1000;
-		if(kPlayer.GetPlayerPolicies()->GetNumericModifier(POLICYMOD_STEAL_TECH_FASTER_MODIFIER) != 0)
+		// CP-only effects. If more spies exist in the world, these are worth more
+		iModifier += pkBuildingInfo->GetGlobalEspionageModifier() * -20;
+		iModifier += pkBuildingInfo->GetGlobalSpySecurityModifier() * 30;
+		// CP-only effects that scale with your own spies
+		iModifier += (pkBuildingInfo->GetSpyRankChange() + pkBuildingInfo->GetInstantSpyRankChange()) * 20;
+
+		if (kPlayer.GetPlayerPolicies()->GetNumericModifier(POLICYMOD_STEAL_TECH_FASTER_MODIFIER) != 0)
 		{
-			iValue += kPlayer.GetPlayerPolicies()->GetNumericModifier(POLICYMOD_STEAL_TECH_FASTER_MODIFIER);
+			iModifier += kPlayer.GetPlayerPolicies()->GetNumericModifier(POLICYMOD_STEAL_TECH_FASTER_MODIFIER);
 		}
-		if(kPlayer.GetPlayerPolicies()->GetNumericModifier(POLICYMOD_RIGGING_ELECTION_MODIFIER) != 0)
+
+		// CP+VP effects
+		// Freedom tenets
+		if (kPlayer.GetPlayerPolicies()->GetNumericModifier(POLICYMOD_RIGGING_ELECTION_MODIFIER) != 0)
 		{
-			iValue += kPlayer.GetPlayerPolicies()->GetNumericModifier(POLICYMOD_RIGGING_ELECTION_MODIFIER);
+			iModifier += kPlayer.GetPlayerPolicies()->GetNumericModifier(POLICYMOD_RIGGING_ELECTION_MODIFIER);
 		}
-		if(kPlayer.GetPlayerPolicies()->GetNumericModifier(POLICYMOD_RIG_ELECTION_INFLUENCE_MODIFIER) != 0)
+		if (kPlayer.GetPlayerPolicies()->GetNumericModifier(POLICYMOD_RIG_ELECTION_INFLUENCE_MODIFIER) != 0)
 		{
-			iValue += kPlayer.GetPlayerPolicies()->GetNumericModifier(POLICYMOD_RIG_ELECTION_INFLUENCE_MODIFIER);
+			iModifier += kPlayer.GetPlayerPolicies()->GetNumericModifier(POLICYMOD_RIG_ELECTION_INFLUENCE_MODIFIER);
 		}
-		if(kPlayer.GetPlayerPolicies()->GetNumericModifier(POLICYMOD_PASSIVE_ESPIONAGE_MODIFIER) != 0)
+		// Order tenet (Science from Surveillance boost)
+		if (kPlayer.GetPlayerPolicies()->GetNumericModifier(POLICYMOD_PASSIVE_ESPIONAGE_MODIFIER) != 0)
 		{
-			iValue += kPlayer.GetPlayerPolicies()->GetNumericModifier(POLICYMOD_PASSIVE_ESPIONAGE_MODIFIER);
+			iModifier += kPlayer.GetPlayerPolicies()->GetNumericModifier(POLICYMOD_PASSIVE_ESPIONAGE_MODIFIER);
 		}
 		ReligionTypes eReligion = kPlayer.GetReligions()->GetStateReligion();
 		if (eReligion != NO_RELIGION)
@@ -5083,7 +5129,15 @@ int CityStrategyAIHelpers::GetBuildingPolicyValue(CvCity *pCity, BuildingTypes e
 			{
 				if (pReligion->m_Beliefs.GetSpyPressure(kPlayer.GetID(), pCity) != 0)
 				{
-					iValue += pReligion->m_Beliefs.GetSpyPressure(kPlayer.GetID(), pCity);
+					iModifier += /*40*/ pReligion->m_Beliefs.GetSpyPressure(kPlayer.GetID(), pCity) * 5;
+				}
+				if (pReligion->m_Beliefs.GetSpyPressureErosion(kPlayer.GetID(), pCity) != 0)
+				{
+					iModifier += /*40*/ pReligion->m_Beliefs.GetSpyPressureErosion(kPlayer.GetID(), pCity) * 10;
+				}
+				if (pReligion->m_Beliefs.GetEspionageNetworkPoints(kPlayer.GetID(), pCity) != 0)
+				{
+					iModifier += /*80*/ pReligion->m_Beliefs.GetEspionageNetworkPoints(kPlayer.GetID(), pCity) * 10;
 				}
 			}
 		}
@@ -5096,14 +5150,29 @@ int CityStrategyAIHelpers::GetBuildingPolicyValue(CvCity *pCity, BuildingTypes e
 
 			if (kPlayer.getYieldModifierFromActiveSpies(yield) > 0)
 			{
-				iValue += kPlayer.getYieldModifierFromActiveSpies(yield);
+				iModifier += kPlayer.getYieldModifierFromActiveSpies(yield) * 10;
 			}
 		}
+		
+		int iSpiesBaseTimes100 = 0;
+		// if the effect hits all existing spies
+		if (pkBuildingInfo->GetGlobalEspionageModifier() != 0 || pkBuildingInfo->GetGlobalSpySecurityModifier() != 0  || 
+			pkBuildingInfo->GetSpyRankChange() > 0 || pkBuildingInfo->GetInstantSpyRankChange() > 0)
+		{
+			iSpiesBaseTimes100 += (kPlayer.GetEspionage()->GetNumSpies() * GC.getGame().GetSpyThreshold()) + (pkBuildingInfo->GetExtraSpies() * GD_INT_GET(ESPIONAGE_SPY_POINT_UNIT));
+		}
+		// else, just count any new spies being gained
+		else if (pkBuildingInfo->GetExtraSpies() > 0)
+		{
+			iSpiesBaseTimes100 += (pkBuildingInfo->GetExtraSpies() * GD_INT_GET(ESPIONAGE_SPY_POINT_UNIT));
+		}
+		// score = (100 VP spy points) * relevant num of spies * % modifier
+		iValue += (100 * iSpiesBaseTimes100 / GC.getGame().GetSpyThreshold()) * iModifier / 100;
 	}
 	
 	return iValue * (kPlayer.GetCurrentEra()+1);
 }
-int CityStrategyAIHelpers::GetBuildingBasicValue(CvCity *pCity, BuildingTypes eBuilding)
+int CityStrategyAIHelpers::GetBuildingBasicValue(CvCity *pCity, BuildingTypes eBuilding, const SPlotStats& plotStats, const vector<int>& allExistingBuildings)
 {
 	CvBuildingEntry* pkBuildingInfo = GC.getBuildingInfo(eBuilding);
 
@@ -5213,13 +5282,24 @@ int CityStrategyAIHelpers::GetBuildingBasicValue(CvCity *pCity, BuildingTypes eB
 	{
 		iValue += pkBuildingInfo->GetFoodKept() * pCity->getPopulation();
 	}
-	if (pkBuildingInfo->IsNoStarvationNonSpecialist() && !pCity->IsNoStarvationNonSpecialist())
+	// NoStarvation is not as good as MinimumFood, but there is large overlap to consider
+	if (pkBuildingInfo->IsNoStarvationNonSpecialist() && !pCity->IsNoStarvationNonSpecialist() && pCity->GetMinimumFood() <= 0)
 	{
 		iValue += 10 * pCity->getPopulation();
 		if (pCity->getYieldRateTimes100(YIELD_FOOD) < 0)
 		{
 			// higher value if we are starving
 			iValue += (-2) * pCity->getYieldRateTimes100(YIELD_FOOD);
+		}
+	}
+	if (pkBuildingInfo->GetMinimumFood() > 0)
+	{
+		iValue += 10 * pCity->getPopulation();
+		int iNewTotalMinimum = pCity->GetMinimumFood() + pkBuildingInfo->GetMinimumFood();
+		if (pCity->getYieldRateTimes100(YIELD_FOOD) < iNewTotalMinimum)
+		{
+			int iAlreadyCannotStarve = pCity->IsNoStarvationNonSpecialist(); // heuristic: halve the value if already non-specialists dont count
+			iValue += (-2 + iAlreadyCannotStarve) * (pCity->getYieldRateTimes100(YIELD_FOOD) - iNewTotalMinimum);
 		}
 	}
 
@@ -5303,7 +5383,7 @@ int CityStrategyAIHelpers::GetBuildingBasicValue(CvCity *pCity, BuildingTypes eB
 
 		if (eFreeBuildingThisCity != NO_BUILDING)
 		{
-			int iFreeValue = pCity->GetCityStrategyAI()->GetBuildingProductionAI()->CheckBuildingBuildSanity(eFreeBuildingThisCity, 30, true, true);
+			int iFreeValue = pCity->GetCityStrategyAI()->GetBuildingProductionAI()->CheckBuildingBuildSanity(eFreeBuildingThisCity, 30, plotStats, allExistingBuildings, true, true);
 			if (iFreeValue > 0)
 			{
 				iValue += iFreeValue;
@@ -5315,25 +5395,32 @@ int CityStrategyAIHelpers::GetBuildingBasicValue(CvCity *pCity, BuildingTypes eB
     {
 		iValue += kPlayer.GetPlayerTraits()->GetWonderProductionToBuildingDiscount(eBuilding);
     }
-	if (kPlayer.isMajorCiv() && pkBuildingInfo->GetExtraMissionarySpreads() > 0)
+
+	if (kPlayer.GetReligions()->GetStateReligion(false) != NO_RELIGION)
 	{
-		int iNumNearbyCities = kPlayer.GetReligionAI()->GetNumCitiesWithReligionCalculator(kPlayer.GetReligions()->GetStateReligion());
+		if (kPlayer.isMajorCiv() && pkBuildingInfo->GetExtraMissionarySpreads() > 0)
+		{
+			int iUnusedReferenceVariable = 0;
+			int iNumNearbyCities = kPlayer.GetReligionAI()->GetNumCitiesToSpreadReligionTo(kPlayer.GetReligions()->GetStateReligion(false), iUnusedReferenceVariable, false, false);
 
-		iValue += (iNumNearbyCities / 25);
-	}
+			iValue += (iNumNearbyCities / 25);
+		}
 
-	if (kPlayer.isMajorCiv() && pkBuildingInfo->GetExtraMissionarySpreadsGlobal() > 0)
-	{
-		int iNumNearbyCities = kPlayer.GetReligionAI()->GetNumCitiesWithReligionCalculator(kPlayer.GetReligions()->GetStateReligion());
+		if (kPlayer.isMajorCiv() && pkBuildingInfo->GetExtraMissionarySpreadsGlobal() > 0)
+		{
+			int iUnusedReferenceVariable = 0;
+			int iNumNearbyCities = kPlayer.GetReligionAI()->GetNumCitiesToSpreadReligionTo(kPlayer.GetReligions()->GetStateReligion(false), iUnusedReferenceVariable, false, false);
 
-		iValue += (iNumNearbyCities / 10);
-	}
+			iValue += (iNumNearbyCities / 10);
+		}
 
-	if (kPlayer.isMajorCiv() && pkBuildingInfo->GetExtraMissionaryStrength() > 0)
-	{
-		int iNumNearbyCities = kPlayer.GetReligionAI()->GetNumCitiesWithReligionCalculator(kPlayer.GetReligions()->GetStateReligion());
+		if (kPlayer.isMajorCiv() && pkBuildingInfo->GetExtraMissionaryStrength() > 0)
+		{
+			int iUnusedReferenceVariable = 0;
+			int iNumNearbyCities = kPlayer.GetReligionAI()->GetNumCitiesToSpreadReligionTo(kPlayer.GetReligions()->GetStateReligion(false), iUnusedReferenceVariable, false, false);
 
-		iValue += (iNumNearbyCities / 25);
+			iValue += (iNumNearbyCities / 25);
+		}
 	}
 
 	//Is this a prereq for another building we can build right now? 

@@ -1,4 +1,4 @@
-MapModData = nil ; --Prevents includes like CPK or VPUI to save themselves there and have their global environment invalidated later...
+MapModData = nil; -- Prevents includes like CPK or VPUI to save themselves there and have their global environment invalidated later...
 include( "IconSupport" );
 include( "UniqueBonuses" );
 
@@ -120,6 +120,39 @@ function OnInitScreen()
 	
 end      
 
+local function ShowDeferredLayoutProgress()
+	local iDone, iTotal = Game.GetDeferredLayoutProgress()
+	local fDone = iTotal > 0 and math.min(iDone / iTotal, 1) or 1
+
+	Controls.ProgressBar:SetPercent(fDone)
+	Controls.LoadingLabel:LocalizeAndSetText(
+		"TXT_KEY_VP_LOADSCREEN_PREPARING_MAP",
+		math.floor(fDone * 100)
+	)
+end
+
+local function WhenDeferredLayoutDone(fnComplete)
+	if not Game.ContinueDeferredLayout() then
+		fnComplete()
+
+		return
+	end
+
+	ShowDeferredLayoutProgress()
+	ContextPtr:SetUpdate(function()
+		if Game.ContinueDeferredLayout() then
+			ShowDeferredLayoutProgress()
+
+			return
+		end
+
+		ContextPtr:ClearUpdate()
+		Controls.ProgressBar:SetPercent(1)
+		Controls.LoadingLabel:LocalizeAndSetText("TXT_KEY_GAME_LOADING")
+		fnComplete()
+	end)
+end
+
 function OnActivateButtonClicked ()
 	--print("Activate button clicked!");
 	Events.LoadScreenClose();
@@ -156,9 +189,39 @@ function HideBackgrounds ()
 end
 
 function OnSequenceGameInitComplete ()
+	if (PreGame.IsMultiplayerGame() or PreGame.IsHotSeatGame()) then
+		-- Don't wait for the layout: the HUD only shows once this completes
+		CompleteGameInit();
 
-	g_bLoadComplete = true;
+		return;
+	end
 
+	Game.SetPausePlayer(Game.GetActivePlayer());
+
+	WhenDeferredLayoutDone(CompleteGameInit);
+end
+
+-------------------------------------------------------------------------------
+-- Auto-close timer for LLM - close Dawn of Man popup automatically
+-- Starts once loading is complete: the wait for the map layout uses and clears the same update
+-------------------------------------------------------------------------------
+local function StartAutoCloseTimer()
+	ContextPtr:SetUpdate(function(fDTime)
+		if not ContextPtr:IsHidden() then
+			g_autoCloseTimer = g_autoCloseTimer + fDTime;
+			if g_autoCloseTimer >= AUTO_CLOSE_SECONDS then
+				g_autoCloseTimer = 0;
+				OnActivateButtonClicked();
+			end
+		end
+	end);
+end
+
+function CompleteGameInit ()
+	
+	g_bLoadComplete = true;	
+	StartAutoCloseTimer();
+	
 	if (PreGame.IsMultiplayerGame() or PreGame.IsHotSeatGame()) then
 		OnActivateButtonClicked();
 	else
@@ -192,16 +255,3 @@ function OnSequenceGameInitComplete ()
 end
 
 Events.SequenceGameInitComplete.Add( OnSequenceGameInitComplete );
-
--------------------------------------------------------------------------------
--- Auto-close timer for LLM - close Dawn of Man popup automatically
--------------------------------------------------------------------------------
-ContextPtr:SetUpdate(function(fDTime)
-	if g_bLoadComplete and not ContextPtr:IsHidden() then
-		g_autoCloseTimer = g_autoCloseTimer + fDTime;
-		if g_autoCloseTimer >= AUTO_CLOSE_SECONDS then
-			g_autoCloseTimer = 0;
-			OnActivateButtonClicked();
-		end
-	end
-end);

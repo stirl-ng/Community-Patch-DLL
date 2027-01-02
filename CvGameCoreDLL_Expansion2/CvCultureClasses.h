@@ -193,6 +193,7 @@ public:
 	int GetNumAvailableGreatWorkSlots(GreatWorkSlotType eGreatWorkSlot) const;
 	CvCity* GetClosestAvailableGreatWorkSlot(int iX, int iY, GreatWorkSlotType eGreatWorkSlot, BuildingClassTypes& eBuildingClass, int& iSlot) const;
 	int GetNumGreatWorks() const;
+	int GetNumGreatWorks(GreatWorkSlotType eSlotType) const;
 	int GetNumGreatWorkSlots() const;
 	int GetNumGreatWorkSlots(GreatWorkSlotType eSlotType) const;
 	bool ControlsGreatWork(int iIndex);
@@ -261,7 +262,8 @@ public:
 	int GetTurnsToInfluential(PlayerTypes ePlayer);
 	int GetNumCivsInfluentialOn() const;
 	int GetNumCivsToBeInfluentialOn() const;
-	PlayerTypes GetCivLowestInfluence(bool bCheckOpenBorders) const;
+	PlayerTypes GetCivLowestInfluence(bool bCheckOpenBorders, bool bExcludeWar, int& iLowestPercent) const;
+	PlayerTypes GetCivLowestInfluence(bool bCheckOpenBorders, bool bExcludeWar) const;
 	int GetOtherPlayerCulturePerTurnIncludingInstantTimes100(PlayerTypes eOtherPlayer);
 	int GetTourismPerTurnIncludingInstantTimes100(PlayerTypes ePlayer, bool bJustInstant = false);
 	int GetInfluenceTradeRouteGoldBonus(PlayerTypes ePlayer) const;
@@ -400,14 +402,14 @@ private:
 
 namespace CultureHelpers
 {
-	GreatWorkType GetArtifact(CvPlot *pPlot);
+	GreatWorkType GetArtifact(CvPlot *pPlot, int iExtraSeed = 0);
 	GreatWorkClass GetGreatWorkClass(GreatWorkType eGreatWork);
 	CvString GetGreatWorkName(GreatWorkType eGreatWorkType);
 	GreatWorkSlotType GetGreatWorkSlot(GreatWorkType eType);
 	CvString GetGreatWorkAudio(GreatWorkType eGreatWorkType);
 	int GetThemingBonusIndex(PlayerTypes eOwner, CvBuildingEntry *pkEntry, vector<int> &aGreatWorkIndices);
-	bool IsValidForThemingBonus(CvThemingBonusInfo *pBonusInfo, EraTypes eEra, vector<EraTypes> &aErasSeen, PlayerTypes ePlayer, vector<PlayerTypes> &aPlayersSeen, PlayerTypes eOwner);
-	bool IsValidForForeignThemingBonus(CvThemingBonusInfo *pBonusInfo, EraTypes eEra, vector<EraTypes> &aForeignErasSeen, vector<EraTypes> &aErasSeen, PlayerTypes ePlayer, vector<PlayerTypes> &aForeignPlayersSeen, vector<PlayerTypes> &aPlayersSeen, PlayerTypes eOwner);
+	bool IsValidForThemingBonus(const CvThemingBonusInfo *pBonusInfo, EraTypes eEra, vector<EraTypes> &aErasSeen, PlayerTypes ePlayer, vector<PlayerTypes> &aPlayersSeen, PlayerTypes eOwner);
+	bool IsValidForForeignThemingBonus(const CvThemingBonusInfo *pBonusInfo, EraTypes eEra, vector<EraTypes> &aForeignErasSeen, vector<EraTypes> &aErasSeen, PlayerTypes ePlayer, vector<PlayerTypes> &aForeignPlayersSeen, vector<PlayerTypes> &aPlayersSeen, PlayerTypes eOwner);
 	int FindWorkNotChosen(vector<CvGreatWorkAvailableForUse> &aWorks, vector<int> &aWorksChosen);
 	void SendArtSwapNotification(GreatWorkSlotType eType, bool bArt, PlayerTypes eOriginator, PlayerTypes eReceipient, int iWorkFromOriginator, int iWorkFromRecipient);
 

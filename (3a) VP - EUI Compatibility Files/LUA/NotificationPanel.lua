@@ -121,7 +121,7 @@ local g_leaderMode, g_LeaderPopups, g_leaderID
 local g_screenWidth , g_screenHeight = UIManager:GetScreenSizeVal()
 local g_chatPanelHeight = 170
 local g_diploButtonsHeight = 108
-local g_maxTotalStackHeight, g_isShowCivList, g_isUpdateCivList
+local g_isShowCivList, g_isUpdateCivList
 local g_civPanelOffsetY = g_diploButtonsHeight
 local g_alertMessages = {}
 local g_alertButton
@@ -224,38 +224,38 @@ for k, v, w in ([[
 	NOTIFICATION_RELIGION_ENHANCED			ReligionEnhanced	B
 	NOTIFICATION_RELIGION_SPREAD			ReligionSpread		B
 
-	NOTIFICATION_SPY_CREATED_ACTIVE_PLAYER		NewSpy			B
-	NOTIFICATION_SPY_CANT_STEAL_TECH		SpyCannotSteal		B
-	NOTIFICATION_SPY_EVICTED			Spy			B
-	NOTIFICATION_TECH_STOLEN_SPY_DETECTED		Spy			B
-	NOTIFICATION_TECH_STOLEN_SPY_IDENTIFIED		Spy			B
-	NOTIFICATION_SPY_KILLED_A_SPY			SpyKilledASpy		B
-	NOTIFICATION_SPY_WAS_KILLED			SpyWasKilled		B
-	NOTIFICATION_SPY_REPLACEMENT			Spy			B
-	NOTIFICATION_SPY_PROMOTION			SpyPromotion		B
-	NOTIFICATION_INTRIGUE_DECEPTION			Spy			B
+	NOTIFICATION_SPY_CREATED_ACTIVE_PLAYER		NewSpy
+	NOTIFICATION_SPY_CANT_STEAL_TECH		SpyCannotSteal
+	NOTIFICATION_SPY_EVICTED			Spy
+	NOTIFICATION_TECH_STOLEN_SPY_DETECTED		Spy
+	NOTIFICATION_TECH_STOLEN_SPY_IDENTIFIED		Spy
+	NOTIFICATION_SPY_KILLED_A_SPY			SpyKilledASpy
+	NOTIFICATION_SPY_WAS_KILLED			SpyWasKilled
+	NOTIFICATION_SPY_REPLACEMENT			Spy
+	NOTIFICATION_SPY_PROMOTION			SpyPromotion
+	NOTIFICATION_INTRIGUE_DECEPTION			Spy
 
-	NOTIFICATION_INTRIGUE_BUILDING_SNEAK_ATTACK_ARMY			Spy	B
-	NOTIFICATION_INTRIGUE_BUILDING_SNEAK_ATTACK_AMPHIBIOUS			Spy	B
-	NOTIFICATION_INTRIGUE_SNEAK_ATTACK_ARMY_AGAINST_KNOWN_CITY_UNKNOWN	Spy	B
-	NOTIFICATION_INTRIGUE_SNEAK_ATTACK_ARMY_AGAINST_KNOWN_CITY_KNOWN	Spy	B
-	NOTIFICATION_INTRIGUE_SNEAK_ATTACK_ARMY_AGAINST_YOU_CITY_UNKNOWN	Spy	B
-	NOTIFICATION_INTRIGUE_SNEAK_ATTACK_ARMY_AGAINST_YOU_CITY_KNOWN		Spy	B
-	NOTIFICATION_INTRIGUE_SNEAK_ATTACK_ARMY_AGAINST_UNKNOWN			Spy	B
-	NOTIFICATION_INTRIGUE_SNEAK_ATTACK_AMPHIB_AGAINST_KNOWN_CITY_UNKNOWN	Spy	B
-	NOTIFICATION_INTRIGUE_SNEAK_ATTACK_AMPHIB_AGAINST_KNOWN_CITY_KNOWN	Spy	B
-	NOTIFICATION_INTRIGUE_SNEAK_ATTACK_AMPHIB_AGAINST_YOU_CITY_UNKNOWN	Spy	B
-	NOTIFICATION_INTRIGUE_SNEAK_ATTACK_AMPHIB_AGAINST_YOU_CITY_KNOWN	Spy	B
-	NOTIFICATION_INTRIGUE_SNEAK_ATTACK_AMPHIB_AGAINST_UNKNOWN		Spy	B
-	NOTIFICATION_INTRIGUE_CONSTRUCTING_WONDER				Spy	B
+	NOTIFICATION_INTRIGUE_BUILDING_SNEAK_ATTACK_ARMY			Spy
+	NOTIFICATION_INTRIGUE_BUILDING_SNEAK_ATTACK_AMPHIBIOUS			Spy
+	NOTIFICATION_INTRIGUE_SNEAK_ATTACK_ARMY_AGAINST_KNOWN_CITY_UNKNOWN	Spy
+	NOTIFICATION_INTRIGUE_SNEAK_ATTACK_ARMY_AGAINST_KNOWN_CITY_KNOWN	Spy
+	NOTIFICATION_INTRIGUE_SNEAK_ATTACK_ARMY_AGAINST_YOU_CITY_UNKNOWN	Spy
+	NOTIFICATION_INTRIGUE_SNEAK_ATTACK_ARMY_AGAINST_YOU_CITY_KNOWN		Spy
+	NOTIFICATION_INTRIGUE_SNEAK_ATTACK_ARMY_AGAINST_UNKNOWN			Spy
+	NOTIFICATION_INTRIGUE_SNEAK_ATTACK_AMPHIB_AGAINST_KNOWN_CITY_UNKNOWN	Spy
+	NOTIFICATION_INTRIGUE_SNEAK_ATTACK_AMPHIB_AGAINST_KNOWN_CITY_KNOWN	Spy
+	NOTIFICATION_INTRIGUE_SNEAK_ATTACK_AMPHIB_AGAINST_YOU_CITY_UNKNOWN	Spy
+	NOTIFICATION_INTRIGUE_SNEAK_ATTACK_AMPHIB_AGAINST_YOU_CITY_KNOWN	Spy
+	NOTIFICATION_INTRIGUE_SNEAK_ATTACK_AMPHIB_AGAINST_UNKNOWN		Spy
+	NOTIFICATION_INTRIGUE_CONSTRUCTING_WONDER				Spy
 
 	NOTIFICATION_SPY_RIG_ELECTION_SUCCESS		Spy				B
 	NOTIFICATION_SPY_RIG_ELECTION_FAILURE		Spy				B
 	NOTIFICATION_SPY_RIG_ELECTION_ALERT		Spy				B
 	NOTIFICATION_SPY_YOU_STAGE_COUP_SUCCESS		Spy
 	NOTIFICATION_SPY_YOU_STAGE_COUP_FAILURE		SpyWasKilled
-	NOTIFICATION_SPY_STAGE_COUP_SUCCESS		Spy				B
-	NOTIFICATION_SPY_STAGE_COUP_FAILURE		Spy				B
+	NOTIFICATION_SPY_STAGE_COUP_SUCCESS		Spy
+	NOTIFICATION_SPY_STAGE_COUP_FAILURE		Spy
 	NOTIFICATION_DIPLOMAT_EJECTED			Diplomat			B
 
 	NOTIFICATION_CAN_BUILD_MISSIONARY		EnoughFaith			B
@@ -351,7 +351,8 @@ local function ProcessStackSizes( resetCivPanelElevator )
 	else
 		Controls.BigStack:CalculateSize()
 		Controls_SmallStack:CalculateSize()
-		maxTotalStackHeight = g_maxTotalStackHeight - Controls.BigStack:GetSizeY()
+		-- the minimap panel moves the stack up when the minimap is larger than 320 x 190
+		maxTotalStackHeight = g_screenHeight - Controls.OuterStack:GetOffsetY() - g_civPanelOffsetY - Controls.BigStack:GetSizeY()
 		smallStackHeight = Controls_SmallStack:GetSizeY()
 	end
 
@@ -608,13 +609,34 @@ for _, button in pairs( Controls ) do
 end
 
 -------------------------------------------------
+-- The game engine passes at most 1,023 bytes of a notification's text and 255 of its summary to this event.
+-- Read longer ones in full from the player's notification list.
+-------------------------------------------------
+local function GetFullNotificationText( playerID, Id, toolTip, strSummary )
+	if #toolTip < 1023 and #strSummary < 255 then
+		return toolTip, strSummary
+	end
+	local player = Players[ playerID ]
+	if player then
+		-- The new notification can still be one past the end of the list while this event runs
+		for i = player:GetNumNotifications(), 0, -1 do
+			if player:GetNotificationIndex( i ) == Id then
+				return player:GetNotificationStr( i ), player:GetNotificationSummaryStr( i )
+			end
+		end
+	end
+	return toolTip, strSummary
+end
+
+-------------------------------------------------
 -- Notification Added
 -------------------------------------------------
 Events.NotificationAdded.Add(
-function( Id, type, ... ) -- toolTip, strSummary, iGameValue, iExtraGameData, playerID )
+function( Id, type, toolTip, strSummary, iGameValue, iExtraGameData, playerID )
 
 	local name = not g_ActiveNotifications[ Id ] and (g_notificationNames[ type ] or "Generic")
 	if name then
+		toolTip, strSummary = GetFullNotificationText( playerID, Id, toolTip, strSummary )
 		local button = Controls[ name ]
 		local bundled = button or g_notificationBundled[ type ]
 		local index = bundled and name or Id
@@ -654,10 +676,10 @@ function( Id, type, ... ) -- toolTip, strSummary, iGameValue, iExtraGameData, pl
 			button:SetVoid1( Id )
 		end
 		if bundled then
-			table_insert( instance, { Id, type, ... } )
+			table_insert( instance, { Id, type, toolTip, strSummary, iGameValue, iExtraGameData, playerID } )
 			SetupNotification( instance, #instance )
 		else
-			SetupNotification( instance, nil, Id, type, ... )
+			SetupNotification( instance, nil, Id, type, toolTip, strSummary, iGameValue, iExtraGameData, playerID )
 		end
 
 		ProcessStackSizes( true )
@@ -1132,7 +1154,7 @@ local g_civListInstanceToolTips = { -- the tooltip function names need to match 
 			end
 
 			local iOurWarWeariness = g_activePlayer:GetWarWearinessPercent(playerID);
-			local iWarDuration = g_activePlayer:GetWarDuration(g_iAIPlayer);
+			local iWarDuration = g_activePlayer:GetWarDuration(playerID);
 			strWarInfo = strWarInfo .. '[NEWLINE]' .. Locale.ConvertTextKey("TXT_KEY_WAR_WEARINESS_US_PERCENT", iOurWarWeariness, iWarDuration);
 
 			tips:insert(strWarInfo);
@@ -1737,9 +1759,10 @@ for playerID = 0, GameDefines.MAX_CIV_PLAYERS-1 do
 	end
 end
 
+local g_isChatOpen = false
 local function OnChatToggle( isChatOpen )
+	g_isChatOpen = isChatOpen
 	g_civPanelOffsetY = g_diploButtonsHeight + (isChatOpen and g_chatPanelHeight or 0)
-	g_maxTotalStackHeight = g_screenHeight - Controls.OuterStack:GetOffsetY() - g_civPanelOffsetY
 	if not g_leaderMode then
 		Controls.CivPanel:SetOffsetY( g_civPanelOffsetY )
 		ProcessStackSizes( true )
@@ -1827,26 +1850,88 @@ function( diploButtonEntries )
 			print("Error: could not find DiploCorner lua context, probably a mod conflict")
 		end
 		g_diploButtonsHeight = 28 + diploButtonStack:GetSizeY()
+		-- The refresh happens after startup (in DiploCorner's update), so lay out again
+		OnChatToggle( g_isChatOpen )
 	else
 		print("Error: could not find DiploCorner button stack, probably a mod conflict")
 	end
 end)
 LuaEvents.RequestRefreshAdditionalInformationDropdownEntries()
 
-if g_alertButton and g_alertButton.SetToolTipString then
-	Events.GameplayAlertMessage.Add(
-	function( messageText )
+-- The alert button is set when DiploCorner refreshes its entries, which happens after startup
+Events.GameplayAlertMessage.Add(
+function( messageText )
+	if g_alertButton and g_alertButton.SetToolTipString then
 		table_insert( g_alertMessages, messageText )
 		g_alertButton:SetToolTipString( table_concat(g_alertMessages,"[NEWLINE]") )
-	end)
-end
+	end
+end)
 
 OnChatToggle( PreGame.IsMultiplayerGame() )
 OnOptionsChanged()
 OnSetActivePlayer()
 Events.GameOptionsChanged.Add( OnOptionsChanged )
 Events.GameplaySetActivePlayer.Add( OnSetActivePlayer )
+
+-- Observer/autoplay notification aging
+-- Use saved creation turns: rebroadcasting/loading a notification must not renew it.
+do
+	-- Define OBSERVER_NOTIFICATION_LIFETIME_TURNS; 0 disables automatic dismissal.
+	local lifetime = tonumber(GameDefines.OBSERVER_NOTIFICATION_LIFETIME_TURNS) or 0
+	lifetime = math.max(0, math.min(10000, math.floor(lifetime)))
+	local lastTurn, lastPlayer, sweeping
+	local function ObserverMode(player)
+		return player and ((player.IsObserver and player:IsObserver()) or
+			(Game.GetAIAutoPlay and Game.GetAIAutoPlay() > 0))
+	end
+	local function Sweep(player, owner, turn)
+		-- Snapshot lookup IDs before removal events mutate the displayed bundles.
+		local expired = {}
+		for index = 0, player:GetNumNotifications() - 1 do
+			local id = player:GetNotificationIndex(index)
+			local created = player:GetNotificationTurn(index)
+			if g_ActiveNotifications[id] ~= nil and not player:GetNotificationDismissed(index)
+				and created >= 0 and turn - created >= lifetime then
+				expired[#expired + 1] = id
+			end
+		end
+		for _, id in ipairs(expired) do
+			-- Do not dismiss another player's messages after a nested view change.
+			if Game.GetActivePlayer() ~= owner or not ObserverMode(player) then break end
+			if g_ActiveNotifications[id] ~= nil then
+				-- Same path as right-click; native mandatory-choice restrictions still apply.
+				UI.RemoveNotification(id)
+			end
+		end
+	end
+	local function ExpireObserverNotifications(force)
+		local owner = Game.GetActivePlayer()
+		local player = Players[owner]
+		if lifetime == 0 or not ObserverMode(player) then
+			lastTurn, lastPlayer = nil, nil
+			return
+		end
+		local turn = Game.GetGameTurn()
+		if sweeping or (not force and lastTurn == turn and lastPlayer == owner) then return end
+		lastTurn, lastPlayer = turn, owner
+		sweeping = true
+		-- An error must not leave the flag set, or aging would stop for the rest of the session.
+		local ok, err = pcall(Sweep, player, owner, turn)
+		sweeping = false
+		if not ok then
+			print("Observer notification aging failed: " .. tostring(err))
+		end
+	end
+	Events.SerialEventGameDataDirty.Add(function() ExpireObserverNotifications(false) end)
+	Events.AIProcessingStartedForPlayer.Add(function() ExpireObserverNotifications(false) end)
+	Events.ActivePlayerTurnStart.Add(function() ExpireObserverNotifications(false) end)
+	Events.GameplaySetActivePlayer.Add(function() ExpireObserverNotifications(true) end)
+	Events.NotificationAdded.Add(function() ExpireObserverNotifications(true) end)
+	ExpireObserverNotifications(true)
+end
+
 LuaEvents.ChatShow.Add( OnChatToggle )
+LuaEvents.MiniMapPanelResized.Add( function() ProcessStackSizes() end )
 Events.SerialEventGameDataDirty.Add( UpdateCivList )
 Events.SerialEventScoreDirty.Add( UpdateCivList )
 Events.SerialEventCityInfoDirty.Add( UpdateCivList )

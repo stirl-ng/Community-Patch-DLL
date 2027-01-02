@@ -20,12 +20,15 @@ struct SCityTiebreak : public STiebreakGenerator
 		CvPlayer& kPlayerA = GET_PLAYER((PlayerTypes)iOwnerA);
 		CvPlayer& kPlayerB = GET_PLAYER((PlayerTypes)iOwnerB);
 
-		//first look at ownership
-		CvPlot* pPlot = GC.getMap().plotByIndexUnchecked(iPlotIndex);
-		if (pPlot->getOwner()==iOwnerA)
-			return 1;
-		if (pPlot->getOwner() == iOwnerB)
-			return -1;
+		//first look at ownership: the plot owner's city wins. two cities of the same owner are decided by the rules below
+		if (iOwnerA != iOwnerB)
+		{
+			CvPlot* pPlot = GC.getMap().plotByIndexUnchecked(iPlotIndex);
+			if (pPlot->getOwner() == iOwnerA)
+				return -1;
+			if (pPlot->getOwner() == iOwnerB)
+				return 1;
+		}
 
 		//it can happen that there is no current city if the plot has never been updated because it's very remote
 		CvCity* pA = kPlayerA.getCity(iFeatureA);
@@ -205,7 +208,7 @@ void CvDistanceMapByPathLength::Update()
 		{
 			//do not set a player - that way we can traverse unrevealed plots and foreign territory
 			SPathFinderUserData data(NO_PLAYER, ePathType, NO_PLAYER, iMaxTurns);
-			ReachablePlots turnsFromCity = GC.GetStepFinder().GetPlotsInReach(pLoopCity->plot(), data);
+			ReachablePlots turnsFromCity = GC.GetStepFinder().GetPlotsInReach(pLoopCity->plot(), data, false /*bCreateIndex*/);
 
 			for (ReachablePlots::iterator it = turnsFromCity.begin(); it != turnsFromCity.end(); ++it)
 			{

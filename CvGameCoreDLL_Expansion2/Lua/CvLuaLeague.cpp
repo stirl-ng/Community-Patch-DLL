@@ -8,29 +8,20 @@
 
 #include "CvGameCoreDLLPCH.h"
 #include "../CvGameCoreDLLPCH.h"
-#include "../CustomMods.h"
-#include "CvLuaSupport.h"
 #include "CvLuaLeague.h"
 
 #pragma warning(disable:4800 ) //forcing value to bool 'true' or 'false'
 
 //Utility macro for registering methods
-#define Method(Name)			\
-	lua_pushcclosure(L, l##Name, 0);	\
-	lua_setfield(L, t, #Name);
-
+#define Method(Name) kType.registerFunction(#Name, &l##Name);
 
 // ================================================================================
 //			CvLuaLeague
 // ================================================================================
 //------------------------------------------------------------------------------
-void CvLuaLeague::HandleMissingInstance(lua_State* L)
+void CvLuaLeague::Register(ScriptingApiCollection::Object& kType)
 {
-	luaL_error(L, "Instance no longer exists.");
-}
-//------------------------------------------------------------------------------
-void CvLuaLeague::PushMethods(lua_State* L, int t)
-{
+	
 	Method(IsNone);
 	
 	Method(GetID);
@@ -102,17 +93,12 @@ void CvLuaLeague::PushMethods(lua_State* L, int t)
 	Method(GetGreatPersonRateModifierDetails);
 }
 //------------------------------------------------------------------------------
-const char* CvLuaLeague::GetTypeName()
-{
-	return "League";
-}
-//------------------------------------------------------------------------------
 // Lua member methods
 //------------------------------------------------------------------------------
 //bool IsNone();
 int CvLuaLeague::lIsNone(lua_State* L)
 {
-	const bool bDoesNotExist = (GetInstance(L, false) == NULL);
+	const bool bDoesNotExist = (GetInstance(L, 1, false) == NULL);
 	lua_pushboolean(L, bDoesNotExist);
 	return 1;
 }
@@ -920,3 +906,6 @@ int CvLuaLeague::lProposalTableHelper(lua_State* L, const int iTop, CvProposal &
 	
 	return 0;
 }
+
+LuaTypes_DefineInstanced( CvLeague, CvLuaLeague );
+REGISTER_SCRIPTING_LIBRARY(League, CvLuaLeague::RegisterType);

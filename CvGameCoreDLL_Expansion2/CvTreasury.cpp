@@ -18,18 +18,18 @@
 
 /// Constructor
 CvTreasury::CvTreasury():
+	m_pPlayer(NULL),
 	m_iGold(0),
 	m_iGoldPerTurnFromDiplomacy(0),
 	m_iExpensePerTurnUnitMaintenance(0),
 	m_iCityConnectionGoldTimes100(0),
+	m_iInternalTradeGoldBonus(0),
+	m_iExpensePerTurnFromVassalTax(0),
 	m_iCityConnectionTradeRouteGoldModifier(0),
 	m_iCityConnectionTradeRouteGoldChange(0),
 	m_iBaseBuildingGoldMaintenance(0),
 	m_iBaseImprovementGoldMaintenance(0),
-	m_iLifetimeGrossGoldIncome(0),
-	m_iInternalTradeGoldBonus(0),
-	m_iExpensePerTurnFromVassalTax(0),
-	m_pPlayer(NULL)
+	m_iLifetimeGrossGoldIncome(0)
 {
 }
 
@@ -72,6 +72,7 @@ void CvTreasury::DoGold()
 {
 	int iGoldChange = CalculateBaseNetGoldTimes100();
 	int iGoldAfterThisTurn = iGoldChange + GetGoldTimes100();
+	bool bGoldChangeForTurnUpdated = false;
 
 	if (iGoldAfterThisTurn < 0 || m_pPlayer->isMinorCiv())
 	{
@@ -84,17 +85,12 @@ void CvTreasury::DoGold()
 	else
 	{
 		ChangeGoldTimes100(iGoldChange);
+		bGoldChangeForTurnUpdated = iGoldChange > 0; // did ChangeGoldTimes100 update the gold change history?
 	}
 
-	//instant yields are tracked in ChangeGoldTimes100. we ignore expenses (negative values) there.
-	//but here we have to consider a negative gold rate, so fix it after the fact
-	if (iGoldChange < 0)
-	{
-		if (m_GoldChangeForTurnTimes100.size() < (size_t)GC.getGame().getGameTurn())
-			m_GoldChangeForTurnTimes100.push_back(iGoldChange);
-		else
-			m_GoldChangeForTurnTimes100.back() += iGoldChange;
-	}
+	// if ChangeGoldTimes100 above didn't update the gold change history we need to do it here to avoid a missing entry for this turn
+	if (!bGoldChangeForTurnUpdated)
+		RecordGoldChangeForTurn(iGoldChange);
 
 	// Update the amount of gold grossed across lifetime of game
 	int iGrossGoldChange = CalculateGrossGold();
@@ -103,7 +99,7 @@ void CvTreasury::DoGold()
 		m_iLifetimeGrossGoldIncome += iGrossGoldChange;
 	}
 
-	if(m_GoldBalanceForTurnTimes100.size() < (unsigned int) GC.getGame().getGameTurn())
+	if(m_GoldBalanceForTurnTimes100.size() < (size_t)GC.getGame().getElapsedGameTurns()+1)
 	{
 		m_GoldBalanceForTurnTimes100.push_back(GetGoldTimes100());
 	}
@@ -183,12 +179,16 @@ void CvTreasury::ChangeGoldTimes100(int iChange)
 
 	//track the income for each turn (instant yields and regular)
 	if (iChange > 0)
-	{
-		if (m_GoldChangeForTurnTimes100.size() < (size_t)GC.getGame().getGameTurn())
-			m_GoldChangeForTurnTimes100.push_back(iChange);
-		else
-			m_GoldChangeForTurnTimes100.back() += iChange;
-	}
+		RecordGoldChangeForTurn(iChange);
+}
+
+/// Modifies the gold change history entry of the current turn, or creates it if necessary
+void CvTreasury::RecordGoldChangeForTurn(int iChangeTimes100)
+{
+	if (m_GoldChangeForTurnTimes100.size() < (size_t)GC.getGame().getElapsedGameTurns()+1)
+		m_GoldChangeForTurnTimes100.push_back(iChangeTimes100);
+	else
+		m_GoldChangeForTurnTimes100.back() += iChangeTimes100;
 }
 
 // Gold from Cities
@@ -445,7 +445,7 @@ int CvTreasury::CalculateBaseNetGoldTimes100()
 }
 
 /// Compute unit maintenance cost for the turn
-int CvTreasury::CalculateUnitCost(int iUnits)
+int CvTreasury::CalculateUnitCost(int iUnits, bool bIncludeVassalBonus)
 {
 	// If player has 0 Cities then no Unit cost
 	if (m_pPlayer->getNumCities() == 0)
@@ -512,6 +512,12 @@ int CvTreasury::CalculateUnitCost(int iUnits)
 		}
 	}
 
+	// The discounts above are based on the ACTUAL unit counts, but iUnits may be a smaller
+	// hypothetical count (GetSoftSupplyCap probes with increasing unit numbers), which can
+	// drive the total negative. Maintenance can never be negative, and a negative base fed
+	// into pow() below yields NaN (undefined float-to-int cast, an MP determinism hazard).
+	iBaseUnitCost = max(0, iBaseUnitCost);
+
 	// Game progress factor ranges from 0 to 100 based on how far into the game we are
 	int iGameProgressFactor = (GC.getGame().getElapsedGameTurns() * 100) / GC.getGame().getDefaultEstimateEndTurn();
 	// in VP: game progress is calculated based on tech progress, not on elapsed game turns
@@ -571,10 +577,10 @@ int CvTreasury::CalculateUnitCost(int iUnits)
 		}
 	}
 
-	// Vassal bonus to unit maintenance costs
-	if (m_pPlayer->IsVassalOfSomeone()) 
+	// Vassal bonus to unit maintenance costs (Masters pay for this)
+	if (bIncludeVassalBonus && m_pPlayer->IsVassalOfSomeone()) 
 	{
-		dFinalCost *= 100 - /*10*/ GD_INT_GET(VASSALAGE_VASSAL_UNIT_MAINT_COST_PERCENT);
+		dFinalCost *= 100 - /*25*/ GD_INT_GET(VASSALAGE_VASSAL_UNIT_MAINT_COST_PERCENT);
 		dFinalCost /= 100;
 	}
 
@@ -584,9 +590,13 @@ int CvTreasury::CalculateUnitCost(int iUnits)
 /// Calculate total maintenance costs
 int CvTreasury::CalculateTotalCosts()
 {
-	m_iExpensePerTurnUnitMaintenance = CalculateUnitCost();
+	const int iUnitCost = CalculateUnitCost();
 
-	int iTotalCosts = m_iExpensePerTurnUnitMaintenance;
+	// The AI reads the stored cost when it picks units to build, so the UI must not change it
+	if (CvGame::IsGameCoreUpdate())
+		m_iExpensePerTurnUnitMaintenance = iUnitCost;
+
+	int iTotalCosts = iUnitCost;
 	iTotalCosts += GetBuildingGoldMaintenance();
 	iTotalCosts += GetImprovementGoldMaintenance();
 	iTotalCosts += GetVassalGoldMaintenance();
@@ -713,7 +723,7 @@ int CvTreasury::AverageIncome100(int iTurns)
 {
 	ASSERT(iTurns > 0, "Invalid number of turns parameter");
 
-	if(m_GoldChangeForTurnTimes100.size() > 0)
+	if(!m_GoldChangeForTurnTimes100.empty())
 	{
 		int iSamples = 0;
 		int iIndex = m_GoldChangeForTurnTimes100.size() - 1;
@@ -973,20 +983,14 @@ int CvTreasury::GetVassalGoldMaintenance(TeamTypes eTeam, bool bIncludePopulatio
 
 		int iExpense = 0;
 
-		// Loop through our vassal's cities
 		if (bIncludePopulationMaintenance)
 		{
-			int iLoop = 0;
-			for (CvCity* pLoopCity = GET_PLAYER(eLoopPlayer).firstCity(&iLoop); pLoopCity != NULL; pLoopCity = GET_PLAYER(eLoopPlayer).nextCity(&iLoop))
-			{
-				int iCityPop = pLoopCity->getPopulation();
-				iExpense += std::max(0, (int)(pow((double)iCityPop, (double) /*0.8f*/ GD_FLOAT_GET(VASSALAGE_VASSAL_CITY_POP_EXPONENT))));
-			}
+			iExpense += std::max(0, (int)(pow((double)GET_PLAYER(eLoopPlayer).getTotalPopulation(), (double) /*0.8f*/ GD_FLOAT_GET(VASSALAGE_VASSAL_CITY_POP_EXPONENT))));
 		}
 
 		if (bIncludeUnitMaintenance)
 		{
-			iExpense += std::max(0, GET_PLAYER(eLoopPlayer).GetTreasury()->GetExpensePerTurnUnitMaintenance() * /*10*/ GD_INT_GET(VASSALAGE_VASSAL_UNIT_MAINT_COST_PERCENT) / 100);
+			iExpense += std::max(0, GET_PLAYER(eLoopPlayer).GetTreasury()->CalculateUnitCost(-1, false) * /*25*/ GD_INT_GET(VASSALAGE_VASSAL_UNIT_MAINT_COST_PERCENT) / 100);
 		}
 
 		if (eTeam == NO_TEAM || eTeam == eLoopTeam)

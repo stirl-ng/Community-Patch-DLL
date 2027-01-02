@@ -14,32 +14,19 @@
 //+++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++
 #include "CvGameCoreDLLPCH.h"
 #include "../CvGameCoreDLLPCH.h"
-#include "../CustomMods.h"
-#include "CvLuaSupport.h"
 #include "CvLuaTeam.h"
-#include "CvLuaTeamTech.h"
-#include "CvLuaArea.h"
 
 #pragma warning(disable:4800 ) //forcing value to bool 'true' or 'false'
 
 //Utility macro for registering methods
-#define Method(Name)			\
-	lua_pushcclosure(L, l##Name, 0);	\
-	lua_setfield(L, t, #Name);
+#define Method(Name) kType.registerFunction(#Name, &l##Name);
 
 //------------------------------------------------------------------------------
-void CvLuaTeam::Register(lua_State* L)
+void CvLuaTeam::Register(ScriptingApiCollection::Object& kType)
 {
-	FLua::Details::CCallWithErrorHandling(L, pRegister);
-}
-//------------------------------------------------------------------------------
-void CvLuaTeam::HandleMissingInstance(lua_State* L)
-{
-	DefaultHandleMissingInstance(L);
-}
-//------------------------------------------------------------------------------
-void CvLuaTeam::PushMethods(lua_State* L, int t)
-{
+	// static
+	Method(GetByID);
+
 	Method(IsNone);
 
 	Method(AddTeam);
@@ -183,6 +170,7 @@ void CvLuaTeam::PushMethods(lua_State* L, int t)
 	Method(HasEmbassyAtTeam);
 	Method(HasSpyAtTeam);
 	Method(IsAllowsOpenBordersToTeam);
+	Method(GetRemainingDisengagementTurns);
 	Method(IsForcePeace);
 	Method(IsWarBlockedByPeaceTreaty);
 	Method(IsDefensivePact);
@@ -256,43 +244,25 @@ void CvLuaTeam::PushMethods(lua_State* L, int t)
 	Method(IsCorporationsEnabled);
 }
 //------------------------------------------------------------------------------
-const char* CvLuaTeam::GetTypeName()
+// static: Team.GetByID(iTeam) - returns the team, or nil if iTeam is out of range
+int CvLuaTeam::lGetByID(lua_State* L)
 {
-	return "Team";
+	const int iTeam = luaL_checkint(L, 1);
+	if (iTeam < 0 || iTeam >= MAX_TEAMS)
+	{
+		lua_pushnil(L);
+		return 1;
+	}
+	Push(L, &GET_TEAM((TeamTypes)iTeam));
+	return 1;
 }
-//------------------------------------------------------------------------------
-
-
 //------------------------------------------------------------------------------
 // Lua Methods
-//------------------------------------------------------------------------------
-int CvLuaTeam::pRegister(lua_State* L)
-{
-	lua_getglobal(L, "Teams");
-	if(lua_isnil(L, -1))
-	{
-		lua_pop(L, 1);
-		lua_newtable(L);
-		lua_pushvalue(L, -1);
-		lua_setglobal(L, "Teams");
-	}
-
-	for(int i = 0; i < MAX_TEAMS; ++i)
-	{
-		CvTeam* pkTeam = &(GET_TEAM((TeamTypes)i));
-		CvLuaTeam::Push(L, pkTeam);
-		lua_rawseti(L, -2, i);
-	}
-
-	return 0;
-}
-
-
 //------------------------------------------------------------------------------
 //bool isNone();
 int CvLuaTeam::lIsNone(lua_State* L)
 {
-	const bool bDoesNotExist = (GetInstance(L, false) == NULL);
+	const bool bDoesNotExist = (GetInstance(L, 1, false) == NULL);
 	lua_pushboolean(L, bDoesNotExist);
 
 	return 1;
@@ -523,10 +493,14 @@ int CvLuaTeam::lCountEnemyDangerByArea(lua_State* L)
 }
 
 //------------------------------------------------------------------------------
-//bool isHuman();
+//bool isHuman(IsHumanReason eIsHumanReason = OTHER_ISHUMAN_REASON);
 int CvLuaTeam::lIsHuman(lua_State* L)
 {
-	return BasicLuaMethod(L, &CvTeam::isHuman);
+	// without an argument, use the C++ default: a missing Lua argument would be read as 0 = ISHUMAN_AI_CITY_MANAGEMENT
+	CvTeam* pkTeam = GetInstance(L);
+	const IsHumanReason eReason = static_cast<IsHumanReason>(luaL_optint(L, 2, OTHER_ISHUMAN_REASON));
+	lua_pushboolean(L, pkTeam->isHuman(eReason));
+	return 1;
 }
 
 //------------------------------------------------------------------------------
@@ -1133,6 +1107,12 @@ int CvLuaTeam::lIsAllowsOpenBordersToTeam(lua_State* L)
 {
 	return BasicLuaMethod(L, &CvTeam::IsAllowsOpenBordersToTeam);
 }
+//------------------------------------------------------------------------------
+//int GetRemainingDisengagementTurns();
+int CvLuaTeam::lGetRemainingDisengagementTurns(lua_State* L)
+{
+	return BasicLuaMethod(L, &CvTeam::GetRemainingDisengagementTurns);
+}
 
 //------------------------------------------------------------------------------
 //bool isForcePeace(TeamTypes eIndex);
@@ -1347,7 +1327,7 @@ int CvLuaTeam::lGetTeamTechs(lua_State* L)
 	CvTeam* pkTeam = GetInstance(L);
 	CvTeamTechs* pkTeamTechs = pkTeam->GetTeamTechs();
 
-	CvLuaTeamTech::Push(L, pkTeamTechs);
+	luaEx_pushTeamTechs(L, pkTeamTechs);
 	return 1;
 }
 
@@ -1581,3 +1561,6 @@ int CvLuaTeam::lIsCorporationsEnabled(lua_State *L)
 {
 	return BasicLuaMethod(L, &CvTeam::IsCorporationsEnabled);
 }
+
+LuaTypes_DefineInstanced( CvTeam, CvLuaTeam );
+REGISTER_SCRIPTING_LIBRARY(Team, CvLuaTeam::RegisterType);

@@ -21,11 +21,30 @@
 // include this after all other headers
 #include "LintFree.h"
 
-// Maximum damage members for the nuke, units and cities
-#define MAX_NUKE_DAMAGE_MEMBERS	64
-
 #define POST_QUICK_COMBAT_DELAY	110
 #define POST_COMBAT_DELAY		1
+
+//	---------------------------------------------------------------------------
+// Room for every unit and city a nuclear explosion at this plot can damage (GenerateNuclearExplosionDamage)
+static int CountNuclearExplosionVictims(const CvPlot* pkTargetPlot)
+{
+	const int iBlastRadius = /*2*/ range(GD_INT_GET(NUKE_BLAST_RADIUS), 1, 5);
+	int iCount = 0;
+	for (int iDX = -iBlastRadius; iDX <= iBlastRadius; iDX++)
+	{
+		for (int iDY = -iBlastRadius; iDY <= iBlastRadius; iDY++)
+		{
+			const CvPlot* pLoopPlot = plotXYWithRangeCheck(pkTargetPlot->getX(), pkTargetPlot->getY(), iDX, iDY, iBlastRadius);
+			if (pLoopPlot)
+			{
+				iCount += pLoopPlot->getNumUnits();
+				if (pLoopPlot->isCity())
+					iCount++;
+			}
+		}
+	}
+	return iCount;
+}
 
 //	---------------------------------------------------------------------------
 static int GetPostCombatDelay()
@@ -131,7 +150,7 @@ void CvUnitCombat::GenerateMeleeCombatInfo(CvUnit& kAttacker, CvUnit* pkDefender
 		{
 			//add the garrison as a bystander
 			int iDamageMembers = 0;
-			CvCombatMemberEntry* pkDamageEntry = AddCombatMember(pkCombatInfo->getDamageMembers(), &iDamageMembers, pkCombatInfo->getMaxDamageMemberCount(), pGarrison);
+			CvCombatMemberEntry* pkDamageEntry = AddCombatMember(pkCombatInfo->getDamageMembers(), &iDamageMembers, CvCombatInfo::getMaxDamageMemberCount(), pGarrison);
 			if(pkDamageEntry)
 			{
 				BATTLE_JOINED(pGarrison, BATTLE_UNIT_COUNT, false); // Bit of a fudge, as BATTLE_UNIT_COUNT happens to correspond to BATTLEUNIT_BYSTANDER
@@ -638,11 +657,13 @@ void CvUnitCombat::GenerateRangedCombatInfo(CvUnit& kAttacker, CvUnit* pkDefende
 	}
 	else
 	{
-		if (kAttacker.isRangedSupportFire()) return; // can't attack cities with this
+		if (kAttacker.isRangedSupportFire())
+			return; // can't attack cities with this
 
 		CvCity* pCity = plot.getPlotCity();
 		ASSERT(pCity != NULL);
-		if(!pCity) return;
+		if(!pCity)
+			return;
 		BATTLE_JOINED(pCity, BATTLE_UNIT_DEFENDER, true);
 
 		iExperience = /*3 in CP, 2 in VP*/ GD_INT_GET(EXPERIENCE_ATTACKING_CITY_RANGED);
@@ -664,7 +685,7 @@ void CvUnitCombat::GenerateRangedCombatInfo(CvUnit& kAttacker, CvUnit* pkDefende
 		{
 			//add the garrison as a bystander
 			int iDamageMembers = 0;
-			CvCombatMemberEntry* pkDamageEntry = AddCombatMember(pkCombatInfo->getDamageMembers(), &iDamageMembers, pkCombatInfo->getMaxDamageMemberCount(), pGarrison);
+			CvCombatMemberEntry* pkDamageEntry = AddCombatMember(pkCombatInfo->getDamageMembers(), &iDamageMembers, CvCombatInfo::getMaxDamageMemberCount(), pGarrison);
 			if(pkDamageEntry)
 			{
 				BATTLE_JOINED(pGarrison, BATTLE_UNIT_COUNT, false); // Bit of a fudge, as BATTLE_UNIT_COUNT happens to correspond to BATTLEUNIT_BYSTANDER
@@ -694,7 +715,7 @@ void CvUnitCombat::GenerateRangedCombatInfo(CvUnit& kAttacker, CvUnit* pkDefende
 	pkCombatInfo->setMaxExperienceAllowed(BATTLE_UNIT_ATTACKER, iMaxXP);
 	pkCombatInfo->setInBorders(BATTLE_UNIT_ATTACKER, plot.getOwner() == kAttacker.getOwner());
 
-	bool bGeneralsXP;
+	bool bGeneralsXP = false;
 	if (!plot.isCity())
 	{
 		bGeneralsXP = !kAttacker.isBarbarian() && !pkDefender->isBarbarian();
@@ -973,7 +994,9 @@ void CvUnitCombat::ResolveRangedUnitVsCombat(const CvCombatInfo& kCombatInfo, ui
 						pkAttacker->isHuman(ISHUMAN_HANDICAP));
 				}
 
-				pkDefender->setCombatUnit(NULL);
+				if (pkDefender->getCombatUnit() != NULL)
+					pkDefender->setCombatUnit(NULL);
+
 				if(!CvUnitMission::IsHeadMission(pkDefender, CvTypes::getMISSION_WAIT_FOR()))		// If the top mission was not a 'wait for', then clear it.
 					pkDefender->ClearMissionQueue();
 			}
@@ -1465,7 +1488,8 @@ void CvUnitCombat::GenerateAirCombatInfo(CvUnit& kAttacker, CvUnit* pkDefender, 
 	{
 		CvCity* pCity = plot.getPlotCity();
 		ASSERT(pCity != NULL);
-		if(!pCity) return;
+		if(!pCity)
+			return;
 		BATTLE_JOINED(pCity, BATTLE_UNIT_DEFENDER, true);
 
 		eDefenderOwner = plot.getOwner();
@@ -1488,7 +1512,7 @@ void CvUnitCombat::GenerateAirCombatInfo(CvUnit& kAttacker, CvUnit* pkDefender, 
 		{
 			//add the garrison as a bystander
 			int iDamageMembers = 0;
-			CvCombatMemberEntry* pkDamageEntry = AddCombatMember(pkCombatInfo->getDamageMembers(), &iDamageMembers, pkCombatInfo->getMaxDamageMemberCount(), pGarrison);
+			CvCombatMemberEntry* pkDamageEntry = AddCombatMember(pkCombatInfo->getDamageMembers(), &iDamageMembers, CvCombatInfo::getMaxDamageMemberCount(), pGarrison);
 			if(pkDamageEntry)
 			{
 				BATTLE_JOINED(pGarrison, BATTLE_UNIT_COUNT, false); // Bit of a fudge, as BATTLE_UNIT_COUNT happens to correspond to BATTLEUNIT_BYSTANDER
@@ -1542,7 +1566,7 @@ void CvUnitCombat::GenerateAirCombatInfo(CvUnit& kAttacker, CvUnit* pkDefender, 
 	pkCombatInfo->setMaxExperienceAllowed(BATTLE_UNIT_ATTACKER, iMaxXP);
 	pkCombatInfo->setInBorders(BATTLE_UNIT_ATTACKER, plot.getOwner() == eDefenderOwner);
 
-	bool bGeneralsXP;
+	bool bGeneralsXP = false;
 	if (!plot.isCity())
 	{
 		bGeneralsXP = !kAttacker.isBarbarian() && !pkDefender->isBarbarian();
@@ -2445,8 +2469,21 @@ void CvUnitCombat::GenerateNuclearCombatInfo(CvUnit& kAttacker, CvPlot& plot, Cv
 		// If completely intercepted, apply diplomacy penalty and end here.
 		if (!bPartialInterception)
 		{
-			if (GET_PLAYER(pInterceptionCity->getOwner()).isMajorCiv() && GET_PLAYER(kAttacker.getOwner()).isMajorCiv())
-				GET_PLAYER(pInterceptionCity->getOwner()).GetDiplomacyAI()->ChangeNumTimesNuked(kAttacker.getOwner(), 1);
+			if (GET_PLAYER(kAttacker.getOwner()).isMajorCiv())
+			{
+				PlayerTypes eInterceptingCityOwner = pInterceptionCity->getOwner();
+				if (GET_PLAYER(eInterceptingCityOwner).isMajorCiv())
+					GET_PLAYER(eInterceptingCityOwner).GetDiplomacyAI()->ChangeNumTimesNuked(kAttacker.getOwner(), 1);
+				else if (GET_PLAYER(eInterceptingCityOwner).isMinorCiv())
+				{
+					GET_PLAYER(eInterceptingCityOwner).GetMinorCivAI()->SetFriendshipWithMajor(kAttacker.getOwner(), /*-60*/ GD_INT_GET(MINOR_FRIENDSHIP_AT_WAR));
+					for (int iPlayerLoop = 0; iPlayerLoop < MAX_MAJOR_CIVS; iPlayerLoop++)
+					{
+						PlayerTypes eLoopPlayer = (PlayerTypes)iPlayerLoop;
+						GET_PLAYER(eLoopPlayer).GetDiplomacyAI()->ChangeOtherPlayerNumPlayersNuked(kAttacker.getOwner(), 1, GET_PLAYER(eInterceptingCityOwner).getTeam());
+					}
+				}
+			}
 
 			return;
 		}
@@ -2457,9 +2494,19 @@ void CvUnitCombat::GenerateNuclearCombatInfo(CvUnit& kAttacker, CvPlot& plot, Cv
 	pkCombatInfo->setDefenderRetaliates(false);
 	pkCombatInfo->setAttackNuclearLevel(iNukeDamageLevel + 1);
 
-	// Set all of the units in the blast radius to defenders and calculate their damage
-	int iDamageMembers = GenerateNuclearExplosionDamage(&plot, iNukeDamageLevel, &kAttacker, pkCombatInfo->getDamageMembers(), pkCombatInfo->getMaxDamageMemberCount());
-	pkCombatInfo->setDamageMemberCount(iDamageMembers);
+	// Set all of the units in the blast radius to defenders and calculate their damage.
+	// The engine is shown at most getMaxDamageMemberCount() of them; the rest are kept apart and take the damage all the same.
+	std::vector<CvCombatMemberEntry> vDamageMembers(CountNuclearExplosionVictims(&plot));
+	int iDamageMembers = vDamageMembers.empty() ? 0 : GenerateNuclearExplosionDamage(&plot, iNukeDamageLevel, &kAttacker, &vDamageMembers[0], (int)vDamageMembers.size());
+	int iShownMembers = std::min(iDamageMembers, CvCombatInfo::getMaxDamageMemberCount());
+	for (int i = 0; i < iShownMembers; i++)
+	{
+		pkCombatInfo->getDamageMembers()[i] = vDamageMembers[i];
+	}
+	pkCombatInfo->setDamageMemberCount(iShownMembers);
+	vDamageMembers.erase(vDamageMembers.begin() + iDamageMembers, vDamageMembers.end());
+	vDamageMembers.erase(vDamageMembers.begin(), vDamageMembers.begin() + iShownMembers);
+	pkCombatInfo->setExtraDamageMembers(vDamageMembers);
 
 	GC.GetEngineUserInterface()->setDirty(UnitInfo_DIRTY_BIT, true);
 }
@@ -2467,9 +2514,10 @@ void CvUnitCombat::GenerateNuclearCombatInfo(CvUnit& kAttacker, CvPlot& plot, Cv
 //	-------------------------------------------------------------------------------------
 uint CvUnitCombat::ApplyNuclearExplosionDamage(CvPlot* pkTargetPlot, int iDamageLevel, CvUnit* /* pkAttacker = NULL*/)
 {
-	CvCombatMemberEntry kDamageMembers[MAX_NUKE_DAMAGE_MEMBERS];
-	int iDamageMembers = GenerateNuclearExplosionDamage(pkTargetPlot, iDamageLevel, NULL, &kDamageMembers[0], MAX_NUKE_DAMAGE_MEMBERS);
-	return ApplyNuclearExplosionDamage(&kDamageMembers[0], iDamageMembers, NULL, pkTargetPlot, iDamageLevel);
+	std::vector<CvCombatMemberEntry> vDamageMembers(CountNuclearExplosionVictims(pkTargetPlot));
+	CvCombatMemberEntry* pkDamageMembers = vDamageMembers.empty() ? NULL : &vDamageMembers[0];
+	int iDamageMembers = pkDamageMembers ? GenerateNuclearExplosionDamage(pkTargetPlot, iDamageLevel, NULL, pkDamageMembers, (int)vDamageMembers.size()) : 0;
+	return ApplyNuclearExplosionDamage(pkDamageMembers, iDamageMembers, NULL, pkTargetPlot, iDamageLevel);
 }
 
 //	-------------------------------------------------------------------------------------
@@ -2589,8 +2637,9 @@ uint CvUnitCombat::ApplyNuclearExplosionDamage(const CvCombatMemberEntry* pkDama
 						vAffectedPlayers.push_back(pkCity->getOwner());
 				}
 
-				// Putting this here, since the city may not exist later
-				ApplyPostCityCombatEffects(pkAttacker, pkCity, kEntry.GetDamage());
+				// Putting this here, since the city may not exist later. No attacker for Plot:NukeExplosion and meltdowns.
+				if (pkAttacker)
+					ApplyPostCityCombatEffects(pkAttacker, pkCity, kEntry.GetDamage());
 
 				if(kEntry.GetFinalDamage() >= pkCity->GetMaxHitPoints() && !pkCity->IsOriginalCapital())
 				{
@@ -2602,7 +2651,8 @@ uint CvUnitCombat::ApplyNuclearExplosionDamage(const CvCombatMemberEntry* pkDama
 					pkCity->kill();
 
 					// slewis - check for killing a player
-					GET_PLAYER(pkAttacker->getOwner()).CheckForMurder(eOldOwner);
+					if (pkAttacker)
+						GET_PLAYER(pkAttacker->getOwner()).CheckForMurder(eOldOwner);
 				}
 				else
 				{
@@ -2631,7 +2681,7 @@ uint CvUnitCombat::ApplyNuclearExplosionDamage(const CvCombatMemberEntry* pkDama
 					iNukedPopulation *= std::max(0, (pkCity->getNukeModifier() + 100));
 					iNukedPopulation /= 100;
 
-					pkCity->changePopulation(-(std::min((pkCity->getPopulation() - 1), iNukedPopulation)));
+					pkCity->changePopulation(-(std::min(std::max(iNukedPopulation, iDamageLevel), (pkCity->getPopulation() - 1))));
 
 					// Add damage to the city
 					pkCity->setDamage(kEntry.GetFinalDamage());
@@ -2650,7 +2700,17 @@ uint CvUnitCombat::ApplyNuclearExplosionDamage(const CvCombatMemberEntry* pkDama
 
 			if (GET_PLAYER(pkAttacker->getOwner()).isMajorCiv() && GET_PLAYER(pkAttacker->getOwner()).getTeam() != GET_PLAYER(*iter).getTeam())
 			{
-				GET_PLAYER(*iter).GetDiplomacyAI()->ChangeNumTimesNuked(pkAttacker->getOwner(), 1);
+				if (GET_PLAYER(*iter).isMajorCiv())
+					GET_PLAYER(*iter).GetDiplomacyAI()->ChangeNumTimesNuked(pkAttacker->getOwner(), 1);
+				else if (GET_PLAYER(*iter).isMinorCiv())
+				{
+					GET_PLAYER(*iter).GetMinorCivAI()->SetFriendshipWithMajor(pkAttacker->getOwner(), /*-60*/ GD_INT_GET(MINOR_FRIENDSHIP_AT_WAR));
+					for (int iPlayerLoop = 0; iPlayerLoop < MAX_MAJOR_CIVS; iPlayerLoop++)
+					{
+						PlayerTypes eLoopPlayer = (PlayerTypes)iPlayerLoop;
+						GET_PLAYER(eLoopPlayer).GetDiplomacyAI()->ChangeOtherPlayerNumPlayersNuked(pkAttacker->getOwner(), 1, GET_PLAYER(*iter).getTeam());
+					}
+				}
 			}
 
 			if (GET_PLAYER(*iter).isHuman(ISHUMAN_NOTIFICATIONS) && GET_PLAYER(*iter).isAlive())
@@ -2898,7 +2958,10 @@ void CvUnitCombat::ResolveNuclearCombat(const CvCombatInfo& kCombatInfo, uint ui
 
 		if(pkTargetPlot)
 		{
-			if(ApplyNuclearExplosionDamage(kCombatInfo.getDamageMembers(), kCombatInfo.getDamageMemberCount(), pkAttacker, pkTargetPlot, kCombatInfo.getAttackNuclearLevel() - 1) > 0)
+			// The members the engine was shown, then the rest of the blast (GenerateNuclearCombatInfo)
+			std::vector<CvCombatMemberEntry> vDamageMembers(kCombatInfo.getDamageMembers(), kCombatInfo.getDamageMembers() + kCombatInfo.getDamageMemberCount());
+			vDamageMembers.insert(vDamageMembers.end(), kCombatInfo.getExtraDamageMembers().begin(), kCombatInfo.getExtraDamageMembers().end());
+			if(ApplyNuclearExplosionDamage(vDamageMembers.empty() ? NULL : &vDamageMembers[0], (int)vDamageMembers.size(), pkAttacker, pkTargetPlot, kCombatInfo.getAttackNuclearLevel() - 1) > 0)
 			{
 				if (MOD_ENABLE_ACHIEVEMENTS && pkAttacker->getOwner() == GC.getGame().getActivePlayer())
 				{
@@ -2963,10 +3026,14 @@ bool CvUnitCombat::ParadropIntercept(CvUnit& paraUnit, CvPlot& dropPlot)
 		uint uiParentEventID = 0;
 		int iInterceptionDamage = 0;
 
-		// Is the interception successful?
-		if(GC.getGame().randRangeExclusive(0, 100, CvSeeder(dropPlot.GetPseudoRandomSeed()).mix(paraUnit.GetID()).mix(paraUnit.getDamage())) < pInterceptor->interceptionProbability())
+		// Evasion check
+		if (paraUnit.evasionProbability() == 0 || GC.getGame().randRangeInclusive(1, 100, CvSeeder(dropPlot.GetPseudoRandomSeed()).mix(paraUnit.GetID())) > paraUnit.evasionProbability())
 		{
-			iInterceptionDamage = pInterceptor->GetInterceptionDamage(&paraUnit, true, &dropPlot);
+			// Is the interception successful?
+			if (GC.getGame().randRangeExclusive(0, 100, CvSeeder(dropPlot.GetPseudoRandomSeed()).mix(paraUnit.GetID()).mix(paraUnit.getDamage())) < pInterceptor->interceptionProbability())
+			{
+				iInterceptionDamage = pInterceptor->GetInterceptionDamage(&paraUnit, true, &dropPlot);
+			}
 		}
 	
 		if (iInterceptionDamage > 0)
@@ -3791,6 +3858,23 @@ CvUnitCombat::ATTACK_RESULT CvUnitCombat::AttackRanged(CvUnit& kAttacker, int iX
 }
 
 //	----------------------------------------------------------------------------
+// A plane that strikes or sweeps wakes the planes on Sleep on its carrier or in its city: the player is using that stack again.
+// Planes on Heal or Alert keep waiting, they wake by themselves.
+static void WakeSleepingPlanesHere(const CvUnit& kAttacker)
+{
+	CvPlot* pPlot = kAttacker.plot();
+	if (!pPlot || !kAttacker.isHuman(ISHUMAN_AI_UNITS))
+		return;
+
+	for (int iI = 0; iI < pPlot->getNumUnits(); iI++)
+	{
+		CvUnit* pLoopUnit = pPlot->getUnitByIndex(iI);
+		if (pLoopUnit && pLoopUnit != &kAttacker && pLoopUnit->getOwner() == kAttacker.getOwner() && pLoopUnit->getDomainType() == DOMAIN_AIR && pLoopUnit->GetActivityType() == ACTIVITY_SLEEP)
+			pLoopUnit->SetActivityType(ACTIVITY_AWAKE);
+	}
+}
+
+//	----------------------------------------------------------------------------
 CvUnitCombat::ATTACK_RESULT CvUnitCombat::AttackAir(CvUnit& kAttacker, CvPlot& targetPlot, ATTACK_OPTION /* eOption */)
 {
 	//VALIDATE_OBJECT();
@@ -3834,6 +3918,7 @@ CvUnitCombat::ATTACK_RESULT CvUnitCombat::AttackAir(CvUnit& kAttacker, CvPlot& t
 		CvUnitCombat::GenerateAirCombatInfo(kAttacker, pDefender, targetPlot, &kCombatInfo);
 		ASSERT(!kAttacker.isDelayedDeath() && !pDefender->isDelayedDeath(), "Trying to battle and one of the units is already dead!");
 		kAttacker.setMadeAttack(true);
+		WakeSleepingPlanesHere(kAttacker);
 
 		uint uiParentEventID = 0;
 		if(!bDoImmediate)
@@ -3871,6 +3956,7 @@ CvUnitCombat::ATTACK_RESULT CvUnitCombat::AttackAir(CvUnit& kAttacker, CvPlot& t
 		CvUnitCombat::GenerateAirCombatInfo(kAttacker, NULL, targetPlot, &kCombatInfo);
 		ASSERT(!kAttacker.isDelayedDeath(), "Trying to battle and the attacker is already dead!");
 		kAttacker.setMadeAttack(true);
+		WakeSleepingPlanesHere(kAttacker);
 
 		uint uiParentEventID = 0;
 		if(!bDoImmediate)
@@ -3918,6 +4004,8 @@ CvUnitCombat::ATTACK_RESULT CvUnitCombat::AttackAirSweep(CvUnit& kAttacker, CvPl
 	{
 		return eResult;
 	}
+
+	WakeSleepingPlanesHere(kAttacker);
 
 	CvUnit* pInterceptor = targetPlot.GetBestInterceptor(kAttacker.getOwner(), &kAttacker);
 	kAttacker.SetAutomateType(NO_AUTOMATE);
@@ -4014,7 +4102,8 @@ CvUnitCombat::ATTACK_RESULT CvUnitCombat::AttackCity(CvUnit& kAttacker, CvPlot& 
 	ATTACK_RESULT eResult = ATTACK_ABORTED;
 	CvCity* pCity = plot.getPlotCity();
 	ASSERT(pCity != NULL, "If this unit is attacking a NULL city then something funky is goin' down");
-	if(!pCity) return eResult;
+	if(!pCity)
+		return eResult;
 
 	kAttacker.SetAutomateType(NO_AUTOMATE);
 
@@ -4136,7 +4225,21 @@ CvUnitCombat::ATTACK_RESULT CvUnitCombat::AttackNuclear(CvUnit& kAttacker, int i
 		kCombatInfo.setAttackIsBombingMission(true);
 		kCombatInfo.setAttackNuclearLevel(0);
 		kCombatInfo.setDefenderRetaliates(true);
-		GET_PLAYER(pPlot->getOwner()).GetDiplomacyAI()->ChangeNumTimesNuked(kAttacker.getOwner(), 1);
+		PlayerTypes eOwner = pPlot->getOwner();
+		if (eOwner != NO_PLAYER && GET_PLAYER(kAttacker.getOwner()).isMajorCiv())
+		{
+			if (GET_PLAYER(eOwner).isMajorCiv())
+				GET_PLAYER(pPlot->getOwner()).GetDiplomacyAI()->ChangeNumTimesNuked(kAttacker.getOwner(), 1);
+			else if (GET_PLAYER(eOwner).isMinorCiv())
+			{
+				GET_PLAYER(eOwner).GetMinorCivAI()->SetFriendshipWithMajor(kAttacker.getOwner(), /*-60*/ GD_INT_GET(MINOR_FRIENDSHIP_AT_WAR));
+				for (int iPlayerLoop = 0; iPlayerLoop < MAX_MAJOR_CIVS; iPlayerLoop++)
+				{
+					PlayerTypes eLoopPlayer = (PlayerTypes)iPlayerLoop;
+					GET_PLAYER(eLoopPlayer).GetDiplomacyAI()->ChangeOtherPlayerNumPlayersNuked(kAttacker.getOwner(), 1, GET_PLAYER(eOwner).getTeam());
+				}
+			}
+		}
 	}
 	else
 	{

@@ -16,27 +16,16 @@
 #ifndef CVLUATEAM_H
 #define CVLUATEAM_H
 
-#include "CvLuaScopedInstance.h"
+#include "!CvLuaApiInstanceTemplates.h"
 
-class CvLuaTeam : public CvLuaScopedInstance<CvLuaTeam, CvTeam>
+class CvLuaTeam : public CvLuaDynamicInstance<CvLuaTeam, CvTeam>
 {
 public:
-	//! Push all player instances to Lua
-	static void Register(lua_State* L);
-
-	//! Push CvTeam methods into table t
-	static void PushMethods(lua_State* L, int t);
-
-	//! Required by CvLuaScopedInstance.
-	static void HandleMissingInstance(lua_State* L);
-
-	//! Required by CvLuaScopedInstance.
-	static const char* GetTypeName();
-
+	//! Registers the Lua functions into kType.
+	static void Register(ScriptingApiCollection::Object& kType);
 protected:
+	static int lGetByID(lua_State* L);
 
-	//! Protected Lua call to register all team instances.
-	static int pRegister(lua_State* L);
 
 	static int lIsNone(lua_State* L);
 
@@ -182,6 +171,7 @@ protected:
 	static int lHasEmbassyAtTeam(lua_State* L);
 	LUAAPIEXTN(HasSpyAtTeam, bool, iTeam);
 	static int lIsAllowsOpenBordersToTeam(lua_State* L);
+	static int lGetRemainingDisengagementTurns(lua_State* L);
 	static int lIsForcePeace(lua_State* L);
 	static int lIsWarBlockedByPeaceTreaty(lua_State* L);
 	static int lIsDefensivePact(lua_State* L);
@@ -254,34 +244,5 @@ protected:
 	LUAAPIEXTN(GetNumTurnsSinceVassalTaxSet, int, iPlayer);
 	LUAAPIEXTN(GetNumVassals, int);
 };
-
-namespace CvLuaArgs
-{
-	template<> inline const CvTeam* toValue(lua_State* L, int idx)
-	{
-		return CvLuaTeam::GetInstance(L, idx);
-	}
-	template<> inline CvTeam* toValue(lua_State* L, int idx)
-	{
-		return CvLuaTeam::GetInstance(L, idx);
-	}
-	template<> inline const CvTeam& toValue(lua_State* L, int idx)
-	{
-		return *CvLuaTeam::GetInstance(L, idx);
-	}
-	template<> inline CvTeam& toValue(lua_State* L, int idx)
-	{
-		return *CvLuaTeam::GetInstance(L, idx);
-	}
-
-	template<> inline void pushValue(lua_State* L, CvTeam* p)
-	{
-		CvLuaTeam::Push(L, p);
-	}
-	template<> inline void pushValue(lua_State* L, CvTeam& r)
-	{
-		CvLuaTeam::Push(L, &r);
-	}
-}
 
 #endif //CVLUATEAM_H
