@@ -62,4 +62,7 @@ namespace PipeViews
 	// Why the game refuses an order, in words: what a person sees from the greyed button and the marked tiles
 	std::string WhyNoRangedAttack(const CvUnit* pUnit, int iX, int iY);
 	std::string WhyNoHeal(const CvUnit* pUnit);
+
+	// Can the unit walk or sail to a tile, as far as the player knows the map, from where it sees something new?
+	bool HasSomethingToExplore(const CvUnit* pUnit);
 }

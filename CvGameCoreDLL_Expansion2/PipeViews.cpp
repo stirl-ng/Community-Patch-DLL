@@ -2,6 +2,8 @@
 
 #include "CvGameCoreDLLPCH.h"
 #include "PipeViews.h"
+#include "CvAStar.h"
+#include "CvEconomicAI.h"
 #include "PipeDiplomacy.h"
 #include "GameStatePipe.h"
 #include "CvGame.h"
@@ -504,6 +506,19 @@ namespace
 		return pUnit;
 	}
 
+	// Why the upgrade button is grey, as its tooltip says. Empty if there is no such button or it works.
+	std::string WhyNoUpgrade(CvUnit* pUnit)
+	{
+		const UnitTypes eUpgrade = pUnit->GetUpgradeUnitType();
+		if (eUpgrade == NO_UNIT || !pUnit->CanUpgradeTo(eUpgrade, true, NULL) || pUnit->CanUpgradeRightNow(false))
+			return "";
+		if (!pUnit->canMove())
+			return "The unit has no moves left this turn";
+		CvString szReason;
+		pUnit->CanUpgradeTo(eUpgrade, false, &szReason);
+		return Str(szReason.c_str());
+	}
+
 	std::string UnitActions(int iUnit)
 	{
 		std::string body;
@@ -515,6 +530,13 @@ namespace
 		Json json;
 		json.Int("unit_id", iUnit);
 		json.Text("unit_name", Str(pUnit->getName().c_str()));
+		const std::string szNoUpgrade = WhyNoUpgrade(pUnit);
+		if (!szNoUpgrade.empty())
+		{
+			json.Text("upgrade_to", UnitName(pUnit->GetUpgradeUnitType()));
+			json.Int("upgrade_cost", pUnit->upgradePrice(pUnit->GetUpgradeUnitType()));
+			json.Text("upgrade_blocked", szNoUpgrade);
+		}
 		json.Key("actions").Open('[');
 		for (size_t i = 0; i < actions.size(); i++)
 		{
@@ -600,6 +622,12 @@ namespace
 			// Do not touch pUnit after this: many of these actions use the unit up
 			pUnit->PushMission(action.eMission, iData1, iData2, 0, false, true);
 			return Success();
+		}
+		if (request.action == "COMMAND_UPGRADE")
+		{
+			const std::string szNoUpgrade = WhyNoUpgrade(pUnit);
+			if (!szNoUpgrade.empty())
+				return Refuse("CANNOT_DO_ACTION", szNoUpgrade);
 		}
 		return Refuse("CANNOT_DO_ACTION", "The unit cannot do this now. get_unit_actions lists what it can do.");
 	}
@@ -1726,4 +1754,29 @@ std::string PipeViews::WhyNoHeal(const CvUnit* pUnit)
 	if (pUnit->plot()->needsEmbarkation(pUnit) && !pUnit->isCargo())
 		return "This unit is embarked and cannot heal";
 	return "This unit cannot heal on this tile";
+}
+
+// Same reach as the last step of CvHomelandAI::ExecuteExplorerMoves. That code also scores tiles that
+// show nothing new, so "has a target" is not enough to know that there is something left to find.
+bool PipeViews::HasSomethingToExplore(const CvUnit* pUnit)
+{
+	const TeamTypes eTeam = pUnit->getTeam();
+	const int iSight = std::max(1, std::min(3, pUnit->visibilityRange()));
+	SPathFinderUserData data(pUnit, CvUnit::MOVEFLAG_NO_ENEMY_TERRITORY | CvUnit::MOVEFLAG_MAXIMIZE_EXPLORE, 23);
+	ReachablePlots reachable = GC.GetPathFinder().GetPlotsInReach(pUnit->getX(), pUnit->getY(), data);
+	for (ReachablePlots::iterator it = reachable.begin(); it != reachable.end(); ++it)
+	{
+		const CvPlot* pPlot = GC.getMap().plotByIndexUnchecked(it->iPlotIndex);
+		if (pPlot == pUnit->plot() || !pPlot->isRevealed(eTeam) || !pUnit->canEnterTerritory(pPlot->getTeam(), true))
+			continue;
+		if (EconomicAIHelpers::IsHighValueExploreTarget(pPlot, &GET_PLAYER(pUnit->getOwner()), pUnit))
+			return true;
+		for (int iI = RING0_PLOTS; iI < RING_PLOTS[iSight]; iI++)
+		{
+			const CvPlot* pSeen = iterateRingPlots(pPlot, iI);
+			if (pSeen && !pSeen->isRevealed(eTeam) && pPlot->CanMaybeSeePlot(pSeen, eTeam))
+				return true;
+		}
+	}
+	return false;
 }
