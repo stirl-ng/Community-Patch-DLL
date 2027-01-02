@@ -2648,7 +2648,15 @@ void CvGame::HandlePipeCommand(const std::string& commandLine)
 			CvUnit* pUnit = FindAndValidateUnitForPipe(unitId, os, getActivePlayer());
 			if (pUnit != NULL)
 			{
-				if (pUnit->CanAutomate(AUTOMATE_EXPLORE))
+				if (pUnit->CanAutomate(AUTOMATE_EXPLORE) && !PipeViews::HasSomethingToExplore(pUnit))
+				{
+					// The game would accept this and walk the unit back and forth between known tiles
+					os << ",\"success\":false,\"error\":{\"code\":\"NOTHING_TO_EXPLORE\",\"message\":\"This unit cannot reach any tile from which it would see something new";
+					if (pUnit->getDomainType() == DOMAIN_LAND && !pUnit->IsHasEmbarkAbility())
+						os << ". It cannot cross water";
+					os << "\"}";
+				}
+				else if (pUnit->CanAutomate(AUTOMATE_EXPLORE))
 				{
 					pUnit->SetAutomateType(AUTOMATE_EXPLORE);
 
