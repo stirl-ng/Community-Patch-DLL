@@ -1602,3 +1602,79 @@ bool PipeViews::Handle(const Request& request, std::string& body)
 		return false;
 	return true;
 }
+
+std::string PipeViews::Progress(PlayerTypes ePlayer)
+{
+	CvPlayerAI& kPlayer = GET_PLAYER(ePlayer);
+
+	int iRevealed = 0;
+	int iImproved = 0;
+	for (int i = 0; i < GC.getMap().numPlots(); i++)
+	{
+		CvPlot* pPlot = GC.getMap().plotByIndexUnchecked(i);
+		if (pPlot->isRevealed(kPlayer.getTeam()))
+			iRevealed++;
+		if (pPlot->getOwner() == ePlayer && pPlot->getImprovementType() != NO_IMPROVEMENT && !pPlot->IsImprovementPillaged())
+			iImproved++;
+	}
+
+	int iMilitary = 0;
+	int iMilitaryResting = 0;
+	int iWorkers = 0;
+	int iWorkersResting = 0;
+	int iSettlers = 0;
+	int iLoop = 0;
+	for (CvUnit* pUnit = kPlayer.firstUnit(&iLoop); pUnit != NULL; pUnit = kPlayer.nextUnit(&iLoop))
+	{
+		if (pUnit->isDelayedDeath())
+			continue;
+		const ActivityTypes eActivity = pUnit->GetActivityType();
+		const bool bResting = eActivity == ACTIVITY_SLEEP || eActivity == ACTIVITY_HOLD || eActivity == ACTIVITY_HEAL || eActivity == ACTIVITY_SENTRY;
+		const UnitAITypes eRole = pUnit->getUnitInfo().GetDefaultUnitAIType();
+		if (eRole == UNITAI_WORKER || eRole == UNITAI_WORKER_SEA)
+		{
+			iWorkers++;
+			// A worker that builds something has a mission
+			if (bResting && pUnit->getBuildType() == NO_BUILD)
+				iWorkersResting++;
+		}
+		else if (eRole == UNITAI_SETTLE)
+			iSettlers++;
+		else if (pUnit->IsCombatUnit())
+		{
+			iMilitary++;
+			if (bResting)
+				iMilitaryResting++;
+		}
+	}
+
+	std::ostringstream os;
+	os << ",\"revealed_tiles\":" << iRevealed
+	   << ",\"improved_tiles\":" << iImproved
+	   << ",\"treasury\":" << kPlayer.GetTreasury()->GetGold()
+	   << ",\"gold_per_turn\":" << kPlayer.GetTreasury()->CalculateBaseNetGold()
+	   << ",\"military_units\":" << iMilitary
+	   << ",\"military_resting\":" << iMilitaryResting
+	   << ",\"workers\":" << iWorkers
+	   << ",\"workers_resting\":" << iWorkersResting
+	   << ",\"settlers\":" << iSettlers;
+	return os.str();
+}
+
+int PipeViews::VisibleEnemies()
+{
+	int iEnemies = 0;
+	for (int i = 0; i < MAX_PLAYERS; i++)
+	{
+		CvPlayerAI& kOther = GET_PLAYER(static_cast<PlayerTypes>(i));
+		if (!kOther.isAlive() || !GET_TEAM(MyTeam()).isAtWar(kOther.getTeam()))
+			continue;
+		int iLoop = 0;
+		for (CvUnit* pUnit = kOther.firstUnit(&iLoop); pUnit != NULL; pUnit = kOther.nextUnit(&iLoop))
+		{
+			if (!pUnit->isDelayedDeath() && pUnit->IsCombatUnit() && pUnit->plot() && pUnit->plot()->isVisible(MyTeam()) && !pUnit->isInvisible(MyTeam(), false))
+				iEnemies++;
+		}
+	}
+	return iEnemies;
+}

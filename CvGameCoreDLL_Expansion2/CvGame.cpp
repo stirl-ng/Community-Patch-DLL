@@ -2835,6 +2835,8 @@ void CvGame::HandlePipeCommand(const std::string& commandLine)
 			os << "{\"type\":\"demographics_result\"";
 			os << ",\"request_id\":\"" << PipeJson::Escape(requestId) << "\"";
 			os << ",\"active_player_id\":" << activePlayer;
+			os << ",\"map_tiles\":" << GC.getMap().numPlots();
+			os << ",\"visible_enemies\":" << PipeViews::VisibleEnemies();
 
 			// Output players array
 			os << ",\"players\":[";
@@ -2853,6 +2855,7 @@ void CvGame::HandlePipeCommand(const std::string& commandLine)
 				os << ",\"citizens\":" << s.citizens;
 				os << ",\"techs\":" << s.literacy;
 				os << ",\"science_per_turn\":" << s.science;
+				os << PipeViews::Progress((PlayerTypes)s.playerId);
 				os << ",\"stats\":{";
 				os << "\"population\":" << s.population;
 				os << ",\"food\":" << s.food;

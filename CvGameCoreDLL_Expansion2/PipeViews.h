@@ -51,4 +51,11 @@ namespace PipeViews
 
 	// The strength of a unit, whether it acts by itself, and the tiles that it can fire at now
 	std::string UnitState(CvUnit* pUnit);
+
+	// Counts that show whether a civilization gets anywhere: cleared fog, treasury, units, improved tiles.
+	// For the log of a run. The agent must not see them for other civilizations.
+	std::string Progress(PlayerTypes ePlayer);
+
+	// Military units at war with the active player, barbarians included, that it sees now
+	int VisibleEnemies();
 }
